@@ -22,6 +22,7 @@ Vela is a production-grade 3D game engine for Windows, macOS and Linux (Ubuntu 2
 | `Engine/src/Vela/Renderer` | `VulkanContext`, `Renderer`, `IBLBuilder`, `ShaderLibrary`, `Camera` |
 | `Assets/Shaders` | GLSL 460 sources, compiled to SPIR-V by `cmake/VelaShaders.cmake` |
 | `Tests/src` | Unit tests (`VelaTests`), one file per subsystem |
+| `Engine/src/Vela/Cli` | `CommandProcessor`: the line oriented authoring API |
 | `Editor`, `Runtime`, `VelaCli` | Application entry points |
 
 ## Build and test
@@ -68,6 +69,19 @@ Follow [Hazel](https://docs.hazelengine.com/HazelForEngineers/DeveloperGuide#nam
 - Every render target is `RGBA16_FLOAT` until the tonemap writes `RGBA8_UNORM`.
 - Vulkan clip space is Y-down with NDC z in `[0, 1]`; the viewport flip is handled in the renderer,
   so shaders use the usual GL-style `gl_Position` and `v_TexCoord.y` reads top-down.
+
+## Authoring through the CLI
+
+`VelaCli` drives `Vela::Cli::CommandProcessor`, the same command surface the editor uses. Every
+authoring operation must be reachable from it, because that is how an agent builds a game without a
+graphical session. See `.agents/skills/vela-cli/SKILL.md` for the command reference.
+
+- Commands are line oriented: `verb noun [key=value ...]`, quotes group tokens with spaces.
+- Data commands answer with JSON; state changing commands answer with a short message.
+- A command must never crash on bad input. Missing entities, unknown component types, unparsable
+  numbers and absent components all return an error string and leave the scene untouched.
+- New components need a branch in `AddComponentByName`, `HasComponentByName` and `ApplyProperties`,
+  plus coverage in `Tests/src/CliTests.cpp`.
 
 ## Testing rules
 
