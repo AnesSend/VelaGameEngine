@@ -27,6 +27,8 @@ namespace
 int main(int argc, char** argv)
 {
     Vela::Log::Init();
+    // Command output is machine readable, so engine chatter only surfaces as warnings.
+    Vela::Log::SetLevel(Vela::LogLevel::Warn);
     Vela::VFS::DetectAssetRoot(Vela::FileSystem::GetExecutableDirectory());
 
     Vela::Cli::CommandProcessor processor;
