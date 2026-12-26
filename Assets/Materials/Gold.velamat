@@ -1,0 +1,15 @@
+{
+  "Name": "Gold",
+  "Albedo": [
+    1.0,
+    0.76,
+    0.33,
+    1.0
+  ],
+  "Metallic": 1.0,
+  "Roughness": 0.2,
+  "Tiling": [
+    2.0,
+    2.0
+  ]
+}

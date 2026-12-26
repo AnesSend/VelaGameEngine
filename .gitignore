@@ -1,0 +1,15 @@
+build/
+out/
+install/
+TestOutput/
+*.png
+!Assets/Textures/*.png
+!Assets/Editor/*.png
+*.spv
+*.log
+.cache/
+compile_commands.json
+.DS_Store
+.vs/
+.vscode/
+.idea/

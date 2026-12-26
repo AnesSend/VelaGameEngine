@@ -1,0 +1,14 @@
+{
+  "Name": "Checker",
+  "Albedo": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+  ],
+  "Metallic": 0.1,
+  "Roughness": 0.6,
+  "AlbedoMap": "Textures/Checker.png",
+  "NormalMap": "Textures/CheckerNormal.png",
+  "MetallicRoughnessMap": "Textures/MetalRough.png"
+}

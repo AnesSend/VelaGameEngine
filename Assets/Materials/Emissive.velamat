@@ -1,0 +1,17 @@
+{
+  "Name": "Emissive",
+  "Albedo": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+  ],
+  "Metallic": 0.0,
+  "Roughness": 0.5,
+  "Emissive": [
+    1.0,
+    0.45,
+    0.1
+  ],
+  "EmissiveMap": "Textures/Emissive.png"
+}

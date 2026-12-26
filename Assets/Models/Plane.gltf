@@ -1,0 +1,146 @@
+{
+  "asset": {
+    "version": "2.0",
+    "generator": "Vela Tools"
+  },
+  "scene": 0,
+  "scenes": [
+    {
+      "name": "Plane",
+      "nodes": [
+        0
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "name": "Plane",
+      "mesh": 0
+    }
+  ],
+  "meshes": [
+    {
+      "name": "Plane",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1,
+            "TEXCOORD_0": 2
+          },
+          "indices": 3,
+          "material": 0,
+          "mode": 4
+        }
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "name": "Checker",
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "metallicFactor": 0.1,
+        "roughnessFactor": 0.6,
+        "baseColorTexture": {
+          "index": 0
+        }
+      }
+    }
+  ],
+  "textures": [
+    {
+      "source": 0,
+      "sampler": 0
+    }
+  ],
+  "images": [
+    {
+      "uri": "../Textures/Checker.png"
+    }
+  ],
+  "samplers": [
+    {
+      "magFilter": 9729,
+      "minFilter": 9987,
+      "wrapS": 10497,
+      "wrapT": 10497
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "componentType": 5126,
+      "count": 25,
+      "type": "VEC3",
+      "min": [
+        -1.0,
+        0.0,
+        -1.0
+      ],
+      "max": [
+        1.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "bufferView": 1,
+      "componentType": 5126,
+      "count": 25,
+      "type": "VEC3"
+    },
+    {
+      "bufferView": 2,
+      "componentType": 5126,
+      "count": 25,
+      "type": "VEC2"
+    },
+    {
+      "bufferView": 3,
+      "componentType": 5125,
+      "count": 96,
+      "type": "SCALAR"
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteOffset": 0,
+      "byteLength": 800,
+      "byteStride": 32,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 12,
+      "byteLength": 788,
+      "byteStride": 32,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 24,
+      "byteLength": 776,
+      "byteStride": 32,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 800,
+      "byteLength": 384,
+      "target": 34963
+    }
+  ],
+  "buffers": [
+    {
+      "byteLength": 1184,
+      "uri": "data:application/octet-stream;base64,AACAvwAAAAAAAIC/AAAAAAAAgD8AAAAAAAAAAAAAAAAAAAC/AAAAAAAAgL8AAAAAAACAPwAAAAAAAIA+AAAAAAAAAAAAAAAAAACAvwAAAAAAAIA/AAAAAAAAAD8AAAAAAAAAPwAAAAAAAIC/AAAAAAAAgD8AAAAAAABAPwAAAAAAAIA/AAAAAAAAgL8AAAAAAACAPwAAAAAAAIA/AAAAAAAAgL8AAAAAAAAAvwAAAAAAAIA/AAAAAAAAAAAAAIA+AAAAvwAAAAAAAAC/AAAAAAAAgD8AAAAAAACAPgAAgD4AAAAAAAAAAAAAAL8AAAAAAACAPwAAAAAAAAA/AACAPgAAAD8AAAAAAAAAvwAAAAAAAIA/AAAAAAAAQD8AAIA+AACAPwAAAAAAAAC/AAAAAAAAgD8AAAAAAACAPwAAgD4AAIC/AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAPwAAAL8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAgD4AAAA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAPwAAAD8AAAA/AAAAAAAAAAAAAAAAAACAPwAAAAAAAEA/AAAAPwAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAgD8AAAA/AACAvwAAAAAAAAA/AAAAAAAAgD8AAAAAAAAAAAAAQD8AAAC/AAAAAAAAAD8AAAAAAACAPwAAAAAAAIA+AABAPwAAAAAAAAAAAAAAPwAAAAAAAIA/AAAAAAAAAD8AAEA/AAAAPwAAAAAAAAA/AAAAAAAAgD8AAAAAAABAPwAAQD8AAIA/AAAAAAAAAD8AAAAAAACAPwAAAAAAAIA/AABAPwAAgL8AAAAAAACAPwAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAvwAAAAAAAIA/AAAAAAAAgD8AAAAAAACAPgAAgD8AAAAAAAAAAAAAgD8AAAAAAACAPwAAAAAAAAA/AACAPwAAAD8AAAAAAACAPwAAAAAAAIA/AAAAAAAAQD8AAIA/AACAPwAAAAAAAIA/AAAAAAAAgD8AAAAAAACAPwAAgD8AAAAABQAAAAEAAAABAAAABQAAAAYAAAABAAAABgAAAAIAAAACAAAABgAAAAcAAAACAAAABwAAAAMAAAADAAAABwAAAAgAAAADAAAACAAAAAQAAAAEAAAACAAAAAkAAAAFAAAACgAAAAYAAAAGAAAACgAAAAsAAAAGAAAACwAAAAcAAAAHAAAACwAAAAwAAAAHAAAADAAAAAgAAAAIAAAADAAAAA0AAAAIAAAADQAAAAkAAAAJAAAADQAAAA4AAAAKAAAADwAAAAsAAAALAAAADwAAABAAAAALAAAAEAAAAAwAAAAMAAAAEAAAABEAAAAMAAAAEQAAAA0AAAANAAAAEQAAABIAAAANAAAAEgAAAA4AAAAOAAAAEgAAABMAAAAPAAAAFAAAABAAAAAQAAAAFAAAABUAAAAQAAAAFQAAABEAAAARAAAAFQAAABYAAAARAAAAFgAAABIAAAASAAAAFgAAABcAAAASAAAAFwAAABMAAAATAAAAFwAAABgAAAA="
+    }
+  ]
+}
