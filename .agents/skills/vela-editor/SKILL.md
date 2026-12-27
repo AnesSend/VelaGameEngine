@@ -45,6 +45,20 @@ compressed/mirrored text means the backend regressed.
 
 `--frames` also works with a window, so an interactive session can be scripted the same way.
 
+## Download the editor
+
+CI publishes `vela-editor-windows` on every run: the executable, `vulkan-1.dll`, the C++ runtime,
+the `Assets/` tree with the showcase scene, `README.txt`, `Launch VelaEditor.cmd` and the
+`smoke-test.png` render produced by that run.
+
+```bash
+gh run download --name vela-editor-windows --dir VelaEditor
+```
+
+The package needs only a Vulkan 1.2 driver; the loader and the C++ runtime are inside it. The job
+runs the packaged folder headless with Mesa lavapipe before uploading, so a broken package fails CI
+instead of reaching a user.
+
 ## Panel layout
 
 Fixed docks, no docking branch: the toolbar spans the top under the menu bar, the hierarchy is

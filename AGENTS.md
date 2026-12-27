@@ -133,6 +133,16 @@ from the editor binary as well as from `VelaCli`.
 Look at the PNG. A correct frame has a menu bar, the toolbar with `Play`, the three panels and a lit
 viewport; a black or empty image means the backend regressed, not that "the test passed".
 
+### The downloadable editor build
+
+The Windows job packages `vela-editor-windows` on every run: `VelaEditor.exe`, `vulkan-1.dll`, the
+C++ runtime DLLs, the whole `Assets/` tree (shaders and the showcase scene), `README.txt` and a
+`Launch VelaEditor.cmd` that opens the sample scene. It then proves the package works by running it
+headless from a PATH without the Vulkan SDK, so `vulkan-1.dll` must come from the folder, and by
+asserting the render, the loaded scene and an error-free log. Windows runners have no GPU, so the
+smoke test installs Mesa's lavapipe as the ICD. Keep the package self-sufficient: a file that is
+missing there is missing for the user.
+
 ## ImGui backend invariants (learned the hard way)
 
 - **NVRHI flips the viewport for us.** `nvrhi::Viewport` is converted to a negative-height Vulkan

@@ -41,6 +41,10 @@
   `.velascene/.velaprefab/.velamat/.lua` that exists under the asset root, plus glTF `uri` sidecars,
   plus all `Shaders/*.spv`. Re-export wipes `<out>/Assets`; the scene must live under the asset root.
   Surfaces: `VelaCli export`, editor File > Export Game (Ctrl+E), `VelaEditor --export <dir>`.
+  The copied runtime is renamed after the game (keeps its extension: `EngineShowcase.exe`).
+  CI publishes the packages as artifacts `vela-showcase-windows` / `vela-showcase-linux`
+  (`gh run download --name vela-showcase-windows`); the GPU-less Windows runner can export because
+  exporting never creates a Vulkan device.
 - Picking: `Picking::RaycastScene` (`Scene/ScenePicking`) = mesh AABB (`Bounds::Transformed`) slab
   test in world space, no physics needed; `EditorState::PickEntity` is the click path and
   `VelaCli "scene pick <o> <d>"` the agent path. `Bounds::Intersects` returns distance 0 when the
