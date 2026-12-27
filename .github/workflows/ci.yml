@@ -54,7 +54,7 @@ jobs:
           test -f "$RUNNER_TEMP/Showcase/game.velaconfig"
           test -x "$RUNNER_TEMP/Showcase/EngineShowcase"
           cd "$RUNNER_TEMP/Showcase"
-          ./VelaPlayer --headless --frames 90 --screenshot shot.png > run.json
+          ./EngineShowcase --headless --frames 90 --screenshot shot.png > run.json
           cat run.json
           python3 - <<'PY'
           import json, pathlib, sys
