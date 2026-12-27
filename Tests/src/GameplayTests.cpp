@@ -210,6 +210,86 @@ VELA_TEST(Gameplay, SessionCanBeRestarted)
     session.Stop();
 }
 
+// Playing must not damage the authored scene: the editor relies on getting its
+// work back exactly as it was when Play was pressed.
+VELA_TEST(Gameplay, StoppingPlayRestoresTheAuthoredScene)
+{
+    Scope<Scene> scenePtr = LoadShowcase();
+    Scene& scene = *scenePtr;
+
+    const size_t authoredEntities = scene.GetEntityCount();
+    const Entity mover = scene.FindEntityByName("Mover");
+    VELA_REQUIRE(mover.IsValid());
+    const Vector3 authoredPosition = mover.GetComponent<TransformComponent>().Local.Translation;
+    const size_t authoredCrates = CountEntitiesWithScriptName(scene, "Lifetime.lua");
+    VELA_EXPECT_EQ(authoredCrates, 0u);
+
+    PlaySession session(scene);
+    VELA_REQUIRE(session.Start());
+    VELA_EXPECT_TRUE(session.HasSnapshot());
+    session.StepFixed(180);
+
+    VELA_EXPECT_TRUE(scene.GetEntityCount() > authoredEntities);
+    VELA_EXPECT_TRUE(CountEntitiesWithScriptName(scene, "Lifetime.lua") > 0);
+    const Vector3 playedPosition = scene.FindEntityByName("Mover").GetComponent<TransformComponent>().Local.Translation;
+    VELA_EXPECT_TRUE(std::abs(playedPosition.x - authoredPosition.x) > 0.01f);
+
+    session.Stop();
+
+    VELA_EXPECT_FALSE(session.HasSnapshot());
+    VELA_EXPECT_EQ(scene.GetEntityCount(), authoredEntities);
+    VELA_EXPECT_EQ(CountEntitiesWithScriptName(scene, "Lifetime.lua"), 0u);
+
+    const Entity restoredMover = scene.FindEntityByName("Mover");
+    VELA_REQUIRE(restoredMover.IsValid());
+    const Vector3 restored = restoredMover.GetComponent<TransformComponent>().Local.Translation;
+    VELA_EXPECT_NEAR(restored.x, authoredPosition.x, 1e-5f);
+    VELA_EXPECT_NEAR(restored.y, authoredPosition.y, 1e-5f);
+    VELA_EXPECT_NEAR(restored.z, authoredPosition.z, 1e-5f);
+
+    // Entity identity survives the round trip, so editor selection stays valid.
+    VELA_EXPECT_EQ(restoredMover.GetUUID(), mover.GetUUID());
+}
+
+// A second play session must start from the authored scene again, not from the
+// state the first run left behind.
+VELA_TEST(Gameplay, ReplayingStartsFromTheRestoredScene)
+{
+    Scope<Scene> scenePtr = LoadShowcase();
+    Scene& scene = *scenePtr;
+
+    PlaySession session(scene);
+    VELA_REQUIRE(session.Start());
+    session.StepFixed(90);
+    const Vector3 first = scene.FindEntityByName("Faller").GetComponent<TransformComponent>().Local.Translation;
+    session.Stop();
+
+    VELA_REQUIRE(session.Start());
+    session.StepFixed(90);
+    const Vector3 second = scene.FindEntityByName("Faller").GetComponent<TransformComponent>().Local.Translation;
+    session.Stop();
+
+    VELA_EXPECT_NEAR(first.x, second.x, 1e-4f);
+    VELA_EXPECT_NEAR(first.y, second.y, 1e-4f);
+    VELA_EXPECT_NEAR(first.z, second.z, 1e-4f);
+}
+
+VELA_TEST(Gameplay, SnapshotCanBeDisabled)
+{
+    Scope<Scene> scenePtr = LoadShowcase();
+    Scene& scene = *scenePtr;
+
+    PlaySession session(scene);
+    session.SetRestoreOnStop(false);
+    VELA_REQUIRE(session.Start());
+    VELA_EXPECT_FALSE(session.HasSnapshot());
+    session.StepFixed(60);
+    const size_t playedEntities = scene.GetEntityCount();
+    session.Stop();
+
+    VELA_EXPECT_EQ(scene.GetEntityCount(), playedEntities);
+}
+
 VELA_TEST(Gameplay, ShowcaseSceneRenders)
 {
     Scope<Scene> scenePtr = LoadShowcase();

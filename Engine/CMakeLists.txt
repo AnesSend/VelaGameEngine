@@ -22,6 +22,7 @@ target_link_libraries(Vela
         Jolt::Jolt
         vela_single_header
         json::json
+        vela_imgui
         Threads::Threads
         ${CMAKE_DL_LIBS}
 )

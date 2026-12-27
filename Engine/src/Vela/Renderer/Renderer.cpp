@@ -465,6 +465,7 @@ namespace Vela
         m_CommandList->open();
         m_CompositePending = false;
         EnsureTargets();
+        EnsureSwapchainFramebuffer();
         return true;
     }
 
@@ -473,8 +474,9 @@ namespace Vela
         if (!m_CommandList)
             return;
 
-        if (m_CompositePending)
+        if (m_CompositePending && m_CompositeToSwapchain)
             Composite();
+        m_CompositePending = false;
 
         m_CommandList->close();
         m_Context.PreparePresent();
@@ -1857,14 +1859,7 @@ namespace Vela
             m_Data->SwapchainFramebuffers.clear();
         }
 
-        auto it = m_Data->SwapchainFramebuffers.find(swapchain);
-        if (it == m_Data->SwapchainFramebuffers.end())
-        {
-            nvrhi::FramebufferHandle framebuffer = device->createFramebuffer(
-                nvrhi::FramebufferDesc().addColorAttachment(swapchain));
-            it = m_Data->SwapchainFramebuffers.emplace(swapchain, framebuffer).first;
-        }
-        m_SwapchainFramebuffer = it->second;
+        EnsureSwapchainFramebuffer();
 
         nvrhi::GraphicsState state;
         state.pipeline = m_CompositePipeline;
@@ -1879,6 +1874,38 @@ namespace Vela
         constants.Params = Vector4(0.0f, 0.0f, 0.0f, srgbTarget ? 1.0f : 0.0f);
         m_CommandList->setPushConstants(&constants, sizeof(constants));
         m_CommandList->draw(nvrhi::DrawArguments().setVertexCount(3));
+    }
+
+    void Renderer::EnsureSwapchainFramebuffer()
+    {
+        if (!m_Data || m_Context.IsHeadless())
+            return;
+
+        nvrhi::ITexture* swapchain = m_Context.GetCurrentSwapchainTexture();
+        if (!swapchain)
+            return;
+
+        auto it = m_Data->SwapchainFramebuffers.find(swapchain);
+        if (it == m_Data->SwapchainFramebuffers.end())
+        {
+            nvrhi::FramebufferHandle framebuffer = m_Context.GetNvrhiDevice()->createFramebuffer(
+                nvrhi::FramebufferDesc().addColorAttachment(swapchain));
+            it = m_Data->SwapchainFramebuffers.emplace(swapchain, framebuffer).first;
+        }
+        m_SwapchainFramebuffer = it->second;
+    }
+
+    void Renderer::ClearSwapchain(const Vector4& color)
+    {
+        if (!m_CommandList || m_Context.IsHeadless())
+            return;
+
+        nvrhi::ITexture* swapchain = m_Context.GetCurrentSwapchainTexture();
+        if (!swapchain)
+            return;
+
+        m_CommandList->clearTextureFloat(swapchain, nvrhi::AllSubresources,
+            nvrhi::Color(color.r, color.g, color.b, color.a));
     }
 
     void Renderer::ClearToColor(const Vector4& color)

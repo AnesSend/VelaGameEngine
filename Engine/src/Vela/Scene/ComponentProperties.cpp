@@ -294,6 +294,17 @@ namespace Vela
             return {};
         }
 
+        std::vector<std::string> GetEnumOptions(std::string_view type, std::string_view property)
+        {
+            const std::string normalizedType = NormalizeKey(type);
+            const std::string key = NormalizeKey(property);
+
+            if (normalizedType == "rigidbody" && key == "type")
+                return {"Static", "Dynamic", "Kinematic"};
+
+            return {};
+        }
+
         bool GetProperty(const Scene& scene, Entity entity, std::string_view type, std::string_view property,
             PropertyValue& outValue)
         {

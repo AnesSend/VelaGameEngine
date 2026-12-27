@@ -23,12 +23,15 @@ Vela is a production-grade 3D game engine for Windows, macOS and Linux (Ubuntu 2
 | `Engine/src/Vela/Scripting` | `ScriptEngine`: Lua 5.4 host, entity bindings, script lifecycle |
 | `Engine/src/Vela/Game` | `PlaySession`: owns physics and scripting, runs fixed-step frames |
 | `Engine/src/Vela/Renderer` | `VulkanContext`, `Renderer`, `IBLBuilder`, `ShaderLibrary`, `Camera` |
+| `Engine/src/Vela/Editor` | `EditorState` (command-backed editor model, undo, selection, play mode) and `EditorCamera` (orbit camera) |
+| `Engine/src/Vela/ImGui` | `ImGuiRenderer`: the NVRHI/Dear ImGui backend (atlas upload, pipeline, draw list replay) |
 | `Assets/Shaders` | GLSL 460 sources, compiled to SPIR-V by `cmake/VelaShaders.cmake` |
 | `Tests/src` | Unit tests (`VelaTests`), one file per subsystem |
 | `Assets/Scenes/EngineShowcase.velascene` | Acceptance scene using every component and scripting feature |
 | `Assets/Scripts` | Behaviour scripts written against the Lua API |
 | `Engine/src/Vela/Cli` | `CommandProcessor`: the line oriented authoring API |
-| `Editor`, `Runtime`, `VelaCli` | Application entry points |
+| `Editor/src/Editor` | `EditorApp` (window, panels, input, screenshots) in `vela_editor`, plus `Main.cpp` |
+| `Runtime`, `VelaCli` | Application entry points |
 
 ## Build and test
 
@@ -74,6 +77,69 @@ Follow [Hazel](https://docs.hazelengine.com/HazelForEngineers/DeveloperGuide#nam
 - Every render target is `RGBA16_FLOAT` until the tonemap writes `RGBA8_UNORM`.
 - Vulkan clip space is Y-down with NDC z in `[0, 1]`; the viewport flip is handled in the renderer,
   so shaders use the usual GL-style `gl_Position` and `v_TexCoord.y` reads top-down.
+
+## Editor
+
+`VelaEditor` is the authoring front end. It is deliberately thin: it holds no scene state of its
+own and every action goes through `EditorState`, which wraps `Vela::Cli::CommandProcessor`. That is
+what makes the editor fully agent-drivable — if a feature is only reachable from a panel, it is a
+bug, because the CLI cannot do it either.
+
+- `EditorState` owns the scene, the selection (a `UUID`, so it survives undo), the undo/redo stacks,
+  the gizmo mode, play mode and the console. Panels call it; it never calls panels.
+- `EditorCamera` is an orbit camera (`Orbit`, `Pan`, `Dolly`, `Move`, `Focus`) that renders through
+  the same `RenderView` the runtime uses. Right drag orbits, middle (or shift+right) pans, wheel
+  dollies, WASD/QE fly, `F` frames the selection.
+- `ImGuiRenderer` is the only place that talks to Dear ImGui. It owns the context, the font atlas
+  upload, the pipeline and the draw-list replay.
+- The UI composites itself: `Renderer::SetCompositeToSwapchain(false)` hands the swapchain to the
+  editor, which clears it and draws the UI over the scene. The scene is still rendered into the
+  display texture, which the viewport shows with `ImGui::Image`.
+
+### Verifying the editor without a display
+
+CI has no window, so the editor can render its entire UI offscreen. Use this whenever you touch a
+panel, the gizmo, or the ImGui backend:
+
+```bash
+cd build/bin
+./VelaEditor --headless --frames 5 --screenshot ui.png                       # empty scene
+./VelaEditor --headless --scene Scenes/EngineShowcase.velascene \
+    --select Mover --frames 5 --screenshot ui.png                            # gizmo + inspector
+./VelaEditor --headless --scene Scenes/EngineShowcase.velascene \
+    --play --frames 60 --screenshot play.png                                 # play mode
+```
+
+Flags: `--scene`, `--select <name>`, `--play`, `--frames`, `--screenshot`, `--width`, `--height`,
+`--headless`, `--no-vsync`, `--validation`, `--assets`. `--frames` also works with a window, so
+interactive runs can be scripted.
+
+Look at the PNG. A correct frame has a menu bar, the toolbar with `Play`, the three panels and a lit
+viewport; a black or empty image means the backend regressed, not that "the test passed".
+
+## ImGui backend invariants (learned the hard way)
+
+- **NVRHI flips the viewport for us.** `nvrhi::Viewport` is converted to a negative-height Vulkan
+  viewport (`VKViewportWithDXCoords`), so NDC +1 is the *top* of the screen. The ImGui projection
+  therefore negates y (`2 / (top - bottom)`); the "Vulkan style" `2 / (bottom - top)` renders the UI
+  upside down.
+- **The viewport is the whole display, the scissor is the clip rect.** Mapping the projection into a
+  per-command viewport squeezes every panel's content into its own clip rect (text looks compressed
+  and mirrored). Keep one full-screen viewport and push `nvrhi::Rect(minX, maxX, minY, maxY)` — note
+  the argument order, it is not `left, top, right, bottom`.
+- **ImGui vertex and index buffers cannot be volatile.** `nvrhi` only allows `isVolatile` on constant
+  buffers, and `createBuffer` silently returns null otherwise; `writeBuffer` then dereferences null.
+  Use plain buffers with `initialState = VertexBuffer/IndexBuffer` and rewrite them each frame.
+- **`VertexBufferBinding` is `{buffer, slot, offset}` — there is no stride.** The stride comes from
+  the input layout; putting `sizeof(ImDrawVert)` in the third field shifts every vertex by one and
+  scrambles the whole UI.
+- **Dear ImGui 1.93 uses `ImTextureData` requests.** Set `ImGuiBackendFlags_RendererHasTextures` and
+  pump `drawData->Textures` inside `Render` (the list is rebuilt at `EndFrame`, so a pump in
+  `NewFrame` sees nothing). `GetTexDataAsRGBA32` and `SetTexID` on the atlas are obsolete.
+- **Draw the scene before the UI.** `RenderScene` can recreate its targets; an `ImGui::Image` of a
+  texture captured before that points at freed memory and crashes inside `createBindingSet`.
+- **The display texture is upright.** The fullscreen composite shader flips `v_TexCoord`, not the
+  render target, so `ImGui::Image` needs no V flip. Adding one renders the scene upside down.
 
 ## Authoring through the CLI
 
@@ -135,6 +201,10 @@ pass that writes `FrameConstants`, raise `maxVersions` or add a slot, never remo
 - `Scripting.*` covers the Lua API: lifecycle hooks, entity and component access, prefab spawning,
   destruction, error reporting and physics bindings. Failed chunks are surfaced with their Lua error
   message through `RunOrFail`, so a red test names the offending line.
+- `Editor.*` covers `EditorState` (undo, selection, property round-trip, scene files, console) and
+  `EditorCamera`. `EditorApp.HeadlessRunRendersTheUiToPng` boots the real editor headless, renders
+  three frames of the showcase scene with a selection and asserts a non-trivial PNG came out. Panels,
+  gizmos and the ImGui backend are covered by that test plus the screenshots above.
 - Rendered images are written to `build/bin/TestOutput/*.png` for inspection.
 
 ## Workflow

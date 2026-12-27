@@ -79,9 +79,15 @@ namespace Vela
         void RenderScene(Scene& scene, const RenderView& view);
         void RenderScene(Scene& scene);
 
-        // Copies the tonemapped scene image into the swapchain. The runtime calls
-        // this from EndFrame; the editor calls it before drawing its UI.
+        // Copies the tonemapped scene image into the swapchain. The runtime lets
+        // EndFrame do this; the editor turns it off with SetCompositeToSwapchain
+        // and draws the scene texture plus its UI itself.
         void Composite();
+        void SetCompositeToSwapchain(bool enable) { m_CompositeToSwapchain = enable; }
+        bool GetCompositeToSwapchain() const { return m_CompositeToSwapchain; }
+
+        // Fills the current swapchain image, used by the editor as a UI backdrop.
+        void ClearSwapchain(const Vector4& color);
 
         VulkanContext& GetContext() { return m_Context; }
         const VulkanContext& GetContext() const { return m_Context; }
@@ -122,6 +128,7 @@ namespace Vela
         void CreateSamplers();
         void CreateDefaultTextures();
         void EnsureTargets();
+        void EnsureSwapchainFramebuffer();
         void DestroyTargets();
         void CreateTargets();
         void RebuildFrameBindingSet();
@@ -153,6 +160,7 @@ namespace Vela
         RendererStats m_Stats;
         bool m_Initialized = false;
         bool m_CompositePending = false;
+        bool m_CompositeToSwapchain = true;
         float m_ElapsedSeconds = 0.0f;
     };
 }

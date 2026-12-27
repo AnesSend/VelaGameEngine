@@ -6,7 +6,7 @@ add_executable(VelaTests
 
 target_include_directories(VelaTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Framework")
 
-target_link_libraries(VelaTests PRIVATE Vela)
+target_link_libraries(VelaTests PRIVATE Vela vela_editor)
 
 vela_apply_common_settings(VelaTests)
 vela_enable_sanitizers(VelaTests)

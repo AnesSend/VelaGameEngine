@@ -2,6 +2,8 @@
 
 #include "Vela/Game/PlaySession.h"
 
+#include "Vela/Scene/SceneSerializer.h"
+
 namespace Vela
 {
     PlaySession::PlaySession(Scene& scene)
@@ -21,6 +23,13 @@ namespace Vela
 
         m_Accumulator = 0.0f;
         m_TickCount = 0;
+
+        if (m_RestoreOnStop)
+        {
+            SceneSerializer serializer(m_Scene);
+            m_Snapshot = serializer.SerializeToString();
+        }
+
         m_Physics.Initialize();
         m_Playing = m_Scripts.Initialize();
         return m_Playing;
@@ -36,6 +45,14 @@ namespace Vela
         m_Physics.Shutdown();
         m_Accumulator = 0.0f;
         m_Playing = false;
+
+        if (!m_Snapshot.empty())
+        {
+            SceneSerializer serializer(m_Scene);
+            if (!serializer.DeserializeFromString(m_Snapshot))
+                VELA_CORE_ERROR("Failed to restore the scene after play; the scene is left as played");
+            m_Snapshot.clear();
+        }
     }
 
     uint32_t PlaySession::Update(float deltaTime)
