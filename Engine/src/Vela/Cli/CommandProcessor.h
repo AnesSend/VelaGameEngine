@@ -59,8 +59,19 @@ namespace Vela::Cli
         CommandResult ExecuteScript(std::string_view script);
 
         Scene& GetScene() { return *m_Scene; }
+        const Scene& GetScene() const { return *m_Scene; }
         const std::string& GetScenePath() const { return m_ScenePath; }
         bool IsDirty() const { return m_Dirty; }
+
+        // Play mode is created on demand the first time a physics, script or
+        // simulate command runs, and dropped whenever the scene is replaced.
+        PlaySession& GetPlaySession();
+        // Null until something entered play mode; the editor uses it to notice
+        // that a command replaced the scene under its feet.
+        PlaySession* GetActivePlaySession() const { return m_Session.get(); }
+        void ResetPlaySession();
+        // Installs a new scene, tearing the play session down first.
+        void ReplaceScene(Scope<Scene> scene);
 
         static const char* GetHelpText();
 
@@ -85,11 +96,6 @@ namespace Vela::Cli
         CommandResult ExecuteScriptStart(const Arguments& arguments);
         CommandResult ExecuteScriptStop(const Arguments& arguments);
         CommandResult ExecuteScriptRun(const Arguments& arguments);
-
-        // Play mode is created on demand the first time a physics, script or
-        // simulate command runs, and dropped whenever the scene is replaced.
-        PlaySession& GetPlaySession();
-        void ResetPlaySession();
 
         CommandResult ExecuteSceneNew(const Arguments& arguments);
         CommandResult ExecuteSceneOpen(const Arguments& arguments);

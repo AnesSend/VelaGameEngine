@@ -325,8 +325,7 @@ replaced with scene new or scene open.)";
     CommandResult CommandProcessor::ExecuteSceneNew(const Arguments& arguments)
     {
         const std::string name = arguments.empty() ? "Untitled" : arguments[0];
-        m_Scene = CreateScope<Scene>(name);
-        ResetPlaySession();
+        ReplaceScene(CreateScope<Scene>(name));
         m_ScenePath.clear();
         m_Dirty = false;
         return CommandResult::Ok("created scene '" + name + "'");
@@ -346,8 +345,7 @@ replaced with scene new or scene open.)";
         if (!serializer.Deserialize(path))
             return CommandResult::Error("failed to load scene: " + path.string());
 
-        m_Scene = std::move(scene);
-        ResetPlaySession();
+        ReplaceScene(std::move(scene));
         m_ScenePath = FileSystem::ToGenericString(path);
         m_Dirty = false;
         return CommandResult::Ok("loaded scene '" + m_Scene->GetName() + "' with " +
@@ -1041,6 +1039,13 @@ replaced with scene new or scene open.)";
             m_Session->Start();
 
         return *m_Session;
+    }
+
+    void CommandProcessor::ReplaceScene(Scope<Scene> scene)
+    {
+        // The play session holds a reference to the scene, so it has to go first.
+        ResetPlaySession();
+        m_Scene = std::move(scene);
     }
 
     void CommandProcessor::ResetPlaySession()

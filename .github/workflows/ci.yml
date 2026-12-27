@@ -46,6 +46,15 @@ jobs:
           ./VelaPlayer Scenes/EngineShowcase.velascene --headless --frames 90 \
             --screenshot TestOutput/ci-showcase.png
 
+      - name: Render the editor headless
+        run: |
+          cd build/bin
+          ./VelaEditor --headless --frames 5 --screenshot TestOutput/ci-editor-empty.png
+          ./VelaEditor --headless --scene Scenes/EngineShowcase.velascene \
+            --select Mover --frames 5 --screenshot TestOutput/ci-editor-selected.png
+          ./VelaEditor --headless --scene Scenes/EngineShowcase.velascene \
+            --play --frames 60 --screenshot TestOutput/ci-editor-play.png
+
       - name: Upload rendered images
         if: always()
         uses: actions/upload-artifact@v4

@@ -37,6 +37,13 @@ namespace Vela
         // deterministic regardless of machine speed.
         uint32_t StepFixed(uint32_t stepCount);
 
+        // Playing an authored scene must not destroy the author's work: the session
+        // snapshots the scene on Start and restores it on Stop, so the editor gets
+        // exactly what it had before Play. The runtime player turns this off.
+        void SetRestoreOnStop(bool restore) { m_RestoreOnStop = restore; }
+        bool GetRestoreOnStop() const { return m_RestoreOnStop; }
+        bool HasSnapshot() const { return !m_Snapshot.empty(); }
+
         void SetTimeScale(float timeScale);
         float GetTimeScale() const { return m_TimeScale; }
 
@@ -57,5 +64,7 @@ namespace Vela
         float m_TimeScale = 1.0f;
         uint32_t m_TickCount = 0;
         bool m_Playing = false;
+        bool m_RestoreOnStop = true;
+        std::string m_Snapshot;
     };
 }

@@ -111,6 +111,10 @@ namespace Vela
         // Get/SetProperty but are not listed.
         std::vector<std::string> GetPropertyNames(std::string_view type);
 
+        // Values a text property accepts. Editors show these as a combo box, and
+        // the accepted spellings match what SetProperty parses.
+        std::vector<std::string> GetEnumOptions(std::string_view type, std::string_view property);
+
         bool GetProperty(const Scene& scene, Entity entity, std::string_view type, std::string_view property,
             PropertyValue& outValue);
         bool SetProperty(Scene& scene, Entity entity, std::string_view type, std::string_view property,
