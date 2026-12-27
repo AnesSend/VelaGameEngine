@@ -45,6 +45,13 @@
   CI publishes the packages as artifacts `vela-showcase-windows` / `vela-showcase-linux`
   (`gh run download --name vela-showcase-windows`); the GPU-less Windows runner can export because
   exporting never creates a Vulkan device.
+- Downloadable editor: the Windows job assembles `vela-editor-windows` (exe + `vulkan-1.dll` +
+  `vcruntime140*.dll`/`msvcp140.dll` + `Assets/` + README + `Launch VelaEditor.cmd`) and smoke tests it
+  headless before upload. Windows runners have no GPU: lavapipe comes from
+  `pal1000/mesa-dist-win` (pinned 26.3.3, `mesa3d-*-release-msvc.7z`, ~66 MB). `VK_DRIVER_FILES`/
+  `VK_ICD_FILENAMES` alone were NOT enough (instance creation failed with -9); registering the ICD under
+  `HKLM\SOFTWARE\Khronos\Vulkan\Drivers` plus putting `vulkan_lvp.dll` + the json next to the exe made
+  it work. Loader DLL: `C:\Windows\System32\vulkan-1.dll` (the SDK dir has none).
 - Picking: `Picking::RaycastScene` (`Scene/ScenePicking`) = mesh AABB (`Bounds::Transformed`) slab
   test in world space, no physics needed; `EditorState::PickEntity` is the click path and
   `VelaCli "scene pick <o> <d>"` the agent path. `Bounds::Intersects` returns distance 0 when the
