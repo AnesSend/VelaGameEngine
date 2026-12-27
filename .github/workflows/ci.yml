@@ -267,7 +267,6 @@ jobs:
           Copy-Item (Join-Path $icd.Directory.FullName 'vulkan_lvp.dll') $smoke
           $env:VK_DRIVER_FILES = Join-Path $smoke $icd.Name
           $env:VK_ICD_FILENAMES = Join-Path $smoke $icd.Name
-          $env:VK_LOADER_DEBUG = 'error,warn,driver'
 
           # Drop the SDK from PATH so vulkan-1.dll has to come from the package itself.
           $env:PATH = ($env:PATH -split ';' |
