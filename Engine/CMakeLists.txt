@@ -19,6 +19,7 @@ target_link_libraries(Vela
         Vela::VulkanLoader
         glfw
         lua::lua
+        Jolt::Jolt
         vela_single_header
         json::json
         Threads::Threads

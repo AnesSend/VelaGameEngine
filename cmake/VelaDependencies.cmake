@@ -78,6 +78,25 @@ if(NOT MSVC)
 endif()
 add_library(lua::lua ALIAS vela_lua)
 
+# --- Jolt Physics ------------------------------------------------------------
+# Jolt ships its own samples and tooling; the engine only needs the runtime
+# library, so the sources are compiled here instead of adding its root project.
+file(GLOB_RECURSE VELA_JOLT_SOURCES CONFIGURE_DEPENDS "${VELA_THIRDPARTY_DIR}/jolt/Jolt/*.cpp")
+add_library(vela_jolt STATIC ${VELA_JOLT_SOURCES})
+target_include_directories(vela_jolt SYSTEM PUBLIC "${VELA_THIRDPARTY_DIR}/jolt")
+target_compile_features(vela_jolt PUBLIC cxx_std_17)
+target_link_libraries(vela_jolt PUBLIC Threads::Threads)
+target_compile_definitions(vela_jolt PUBLIC
+    $<$<CONFIG:Debug>:JPH_ENABLE_ASSERTS>
+    $<$<CONFIG:Debug>:JPH_DEBUG>)
+if(MSVC)
+    target_compile_options(vela_jolt PRIVATE /W0 /wd4701 /wd4702 /wd4267)
+    target_compile_definitions(vela_jolt PRIVATE _CRT_SECURE_NO_WARNINGS)
+else()
+    target_compile_options(vela_jolt PRIVATE -w)
+endif()
+add_library(Jolt::Jolt ALIAS vela_jolt)
+
 # --- Single header libraries (miniaudio, cgltf, stb) -------------------------
 add_library(vela_single_header STATIC
     "${VELA_THIRDPARTY_DIR}/single_header/miniaudio_impl.c"
