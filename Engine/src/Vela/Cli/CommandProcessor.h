@@ -7,6 +7,11 @@
 #include <string_view>
 #include <vector>
 
+namespace Vela
+{
+    class PlaySession;
+}
+
 namespace Vela::Cli
 {
     // Outcome of one command. Data commands answer with JSON in `Output` so agents can
@@ -67,6 +72,24 @@ namespace Vela::Cli
         CommandResult ExecuteComponent(const Arguments& arguments);
         CommandResult ExecutePrefab(const Arguments& arguments);
         CommandResult ExecuteRender(const Arguments& arguments);
+        CommandResult ExecutePhysics(const Arguments& arguments);
+        CommandResult ExecuteScriptCommand(const Arguments& arguments);
+        CommandResult ExecuteSimulate(const Arguments& arguments);
+
+        CommandResult ExecutePhysicsInfo();
+        CommandResult ExecutePhysicsRaycast(const Arguments& arguments);
+        CommandResult ExecutePhysicsGravity(const Arguments& arguments);
+        CommandResult ExecutePhysicsStep(const Arguments& arguments);
+
+        CommandResult ExecuteScriptList();
+        CommandResult ExecuteScriptStart(const Arguments& arguments);
+        CommandResult ExecuteScriptStop(const Arguments& arguments);
+        CommandResult ExecuteScriptRun(const Arguments& arguments);
+
+        // Play mode is created on demand the first time a physics, script or
+        // simulate command runs, and dropped whenever the scene is replaced.
+        PlaySession& GetPlaySession();
+        void ResetPlaySession();
 
         CommandResult ExecuteSceneNew(const Arguments& arguments);
         CommandResult ExecuteSceneOpen(const Arguments& arguments);
@@ -93,6 +116,8 @@ namespace Vela::Cli
         bool AddComponentByName(Entity entity, std::string_view typeName, std::string& outError);
 
         Scope<Scene> m_Scene;
+        Scope<PlaySession> m_Session;
+        Scene* m_SessionScene = nullptr;
         std::string m_ScenePath;
         bool m_Dirty = false;
     };

@@ -20,6 +20,7 @@ cd build/bin
 ./VelaCli --command "scene new Demo"          # one command
 ./VelaCli --script session.vela               # a file of commands
 ./VelaCli --scene Scenes/Demo.velascene "entity list"
+./VelaCli --assets ../Assets --script session.vela   # write into the source asset tree
 cat session.vela | ./VelaCli                  # interactive, one command per line
 ```
 
@@ -34,6 +35,9 @@ entity create <name> [position=x,y,z] [parent=<entity>] | list | info | rename |
 component add|set|remove|list <entity> <Type> [key=value ...]
 prefab instantiate <path> [position=x,y,z] | save <entity> <path>
 render screenshot <path.png> [width=] [height=]
+physics info | raycast <x,y,z> <dx,dy,dz> <max> | gravity [x,y,z] | step [count]
+script list | start <entity> | stop <entity> | run <path>
+simulate <seconds>
 ```
 
 - `<entity>` is a name or a UUID.
@@ -41,6 +45,11 @@ render screenshot <path.png> [width=] [height=]
   results can be parsed instead of scraped.
 - Scene and prefab paths resolve against the asset root (`Assets/`); screenshot paths are plain
   filesystem paths.
+- `physics`, `script` and `simulate` enter **play mode**: scripts run and physics steps until
+  `scene new` or `scene open` replaces the scene. `simulate 2.5` advances 150 fixed steps
+  (1/60 s) and answers with tick, body, script and failure counts.
+- The staged asset root is `build/bin/Assets`, which the build refreshes from `Assets/`. Pass
+  `--assets ../Assets` when a command writes files (prefabs, scenes) that belong in the repository.
 
 ## Typical loop
 
@@ -58,6 +67,7 @@ component add Player RigidBody type=dynamic mass=1
 component add Player BoxCollider halfExtents=0.5,0.5,0.5
 component add Player Script script=Scripts/Player.lua
 scene validate
+simulate 2                                    # play it headless, check failedScripts == 0
 render screenshot TestOutput/level.png width=320 height=240
 scene save Scenes/Level.velascene
 ```

@@ -1,0 +1,502 @@
+{
+  "Entities": [
+    {
+      "Components": {
+        "DirectionalLight": {
+          "CastShadows": true,
+          "Color": [
+            1.0,
+            0.949999988079071,
+            0.8500000238418579
+          ],
+          "Intensity": 3.0,
+          "ShadowBias": 0.0005000000237487257
+        },
+        "Transform": {
+          "Rotation": [
+            -45.0,
+            30.0,
+            0.0
+          ],
+          "Scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "Translation": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "Name": "Sun",
+      "Parent": "",
+      "UUID": "1bc03b24285e52cb"
+    },
+    {
+      "Components": {
+        "Camera": {
+          "FarClip": 200.0,
+          "FieldOfView": 60.0,
+          "NearClip": 0.10000000149011612,
+          "Orthographic": false,
+          "OrthographicSize": 10.0,
+          "Primary": true
+        },
+        "Transform": {
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "Scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "Translation": [
+            0.0,
+            3.0,
+            9.0
+          ]
+        }
+      },
+      "Name": "MainCamera",
+      "Parent": "",
+      "UUID": "a286f05e5fa118b1"
+    },
+    {
+      "Components": {
+        "BoxCollider": {
+          "HalfExtents": [
+            10.0,
+            0.5,
+            10.0
+          ],
+          "IsTrigger": false,
+          "Offset": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "MeshRenderer": {
+          "CastShadows": true,
+          "MaterialPath": "Materials/Checker.velamat",
+          "MeshPath": "Models/Cube.gltf",
+          "PrimitiveIndex": 0,
+          "ReceiveShadows": true,
+          "Visible": true
+        },
+        "Transform": {
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "Scale": [
+            20.0,
+            1.0,
+            20.0
+          ],
+          "Translation": [
+            0.0,
+            -0.5,
+            0.0
+          ]
+        }
+      },
+      "Name": "Ground",
+      "Parent": "",
+      "UUID": "f29da4387f504fdd"
+    },
+    {
+      "Components": {
+        "MeshRenderer": {
+          "CastShadows": true,
+          "MaterialPath": "Materials/Gold.velamat",
+          "MeshPath": "Models/Cube.gltf",
+          "PrimitiveIndex": 0,
+          "ReceiveShadows": true,
+          "Visible": true
+        },
+        "Script": {
+          "Enabled": true,
+          "ScriptPath": "Scripts/Spinner.lua"
+        },
+        "Transform": {
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "Scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "Translation": [
+            -2.0,
+            1.0,
+            0.0
+          ]
+        }
+      },
+      "Name": "Spinner",
+      "Parent": "",
+      "UUID": "a83f09676d93aca2"
+    },
+    {
+      "Components": {
+        "MeshRenderer": {
+          "CastShadows": true,
+          "MaterialPath": "Materials/RedMetal.velamat",
+          "MeshPath": "Models/Sphere.gltf",
+          "PrimitiveIndex": 0,
+          "ReceiveShadows": true,
+          "Visible": true
+        },
+        "Script": {
+          "Enabled": true,
+          "ScriptPath": "Scripts/Mover.lua"
+        },
+        "Transform": {
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "Scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "Translation": [
+            2.0,
+            1.0,
+            0.0
+          ]
+        }
+      },
+      "Name": "Mover",
+      "Parent": "",
+      "UUID": "92c3d8b4e519d13b"
+    },
+    {
+      "Components": {
+        "MeshRenderer": {
+          "CastShadows": true,
+          "MaterialPath": "Materials/Emissive.velamat",
+          "MeshPath": "Models/Sphere.gltf",
+          "PrimitiveIndex": 0,
+          "ReceiveShadows": true,
+          "Visible": true
+        },
+        "RigidBody": {
+          "AngularDamping": 0.10000000149011612,
+          "AngularVelocity": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "FreezeRotation": false,
+          "Friction": 0.5,
+          "LinearDamping": 0.05000000074505806,
+          "LinearVelocity": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "Mass": 1.0,
+          "Restitution": 0.6000000238418579,
+          "Type": 1,
+          "UseGravity": true
+        },
+        "Script": {
+          "Enabled": true,
+          "ScriptPath": "Scripts/Bounce.lua"
+        },
+        "SphereCollider": {
+          "IsTrigger": false,
+          "Offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "Radius": 0.5
+        },
+        "Transform": {
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "Scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "Translation": [
+            0.0,
+            4.0,
+            0.0
+          ]
+        }
+      },
+      "Name": "Bouncer",
+      "Parent": "",
+      "UUID": "47822683726a8594"
+    },
+    {
+      "Components": {
+        "BoxCollider": {
+          "HalfExtents": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "IsTrigger": false,
+          "Offset": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "MeshRenderer": {
+          "CastShadows": true,
+          "MaterialPath": "Materials/RedMetal.velamat",
+          "MeshPath": "Models/Cube.gltf",
+          "PrimitiveIndex": 0,
+          "ReceiveShadows": true,
+          "Visible": true
+        },
+        "RigidBody": {
+          "AngularDamping": 0.10000000149011612,
+          "AngularVelocity": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "FreezeRotation": false,
+          "Friction": 0.5,
+          "LinearDamping": 0.05000000074505806,
+          "LinearVelocity": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "Mass": 2.0,
+          "Restitution": 0.30000001192092896,
+          "Type": 1,
+          "UseGravity": true
+        },
+        "Transform": {
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "Scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "Translation": [
+            3.0,
+            8.0,
+            0.0
+          ]
+        }
+      },
+      "Name": "Faller",
+      "Parent": "",
+      "UUID": "dbf966969f89d206"
+    },
+    {
+      "Components": {
+        "Script": {
+          "Enabled": true,
+          "ScriptPath": "Scripts/Spinner.lua"
+        },
+        "Transform": {
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "Scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "Translation": [
+            0.0,
+            2.5,
+            -3.0
+          ]
+        }
+      },
+      "Name": "Pivot",
+      "Parent": "",
+      "UUID": "5fa3cf256a114fc9"
+    },
+    {
+      "Components": {
+        "MeshRenderer": {
+          "CastShadows": true,
+          "MaterialPath": "Materials/Gold.velamat",
+          "MeshPath": "Models/Sphere.gltf",
+          "PrimitiveIndex": 0,
+          "ReceiveShadows": true,
+          "Visible": true
+        },
+        "Transform": {
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "Scale": [
+            0.4000000059604645,
+            0.4000000059604645,
+            0.4000000059604645
+          ],
+          "Translation": [
+            1.5,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "Name": "PivotMoon",
+      "Parent": "5fa3cf256a114fc9",
+      "UUID": "17613791e205821e"
+    },
+    {
+      "Components": {
+        "Script": {
+          "Enabled": true,
+          "ScriptPath": "Scripts/Spawner.lua"
+        },
+        "Transform": {
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "Scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "Translation": [
+            -5.0,
+            3.0,
+            0.0
+          ]
+        }
+      },
+      "Name": "CrateSpawner",
+      "Parent": "",
+      "UUID": "89a245e92f3f6fb5"
+    },
+    {
+      "Components": {
+        "PointLight": {
+          "Color": [
+            1.0,
+            0.6000000238418579,
+            0.20000000298023224
+          ],
+          "Intensity": 25.0,
+          "Radius": 14.0
+        },
+        "Transform": {
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "Scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "Translation": [
+            0.0,
+            3.0,
+            0.0
+          ]
+        }
+      },
+      "Name": "Lamp",
+      "Parent": "",
+      "UUID": "66673c5cf9d0b427"
+    },
+    {
+      "Components": {
+        "AudioListener": {
+          "Primary": true
+        },
+        "AudioSource": {
+          "ClipPath": "Audio/Tone.wav",
+          "Loop": false,
+          "MaxDistance": 50.0,
+          "MinDistance": 1.0,
+          "Pitch": 1.0,
+          "PlayOnStart": false,
+          "SpatialBlend": 1.0,
+          "Volume": 0.20000000298023224
+        },
+        "Transform": {
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "Scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "Translation": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "Name": "Ambient",
+      "Parent": "",
+      "UUID": "6839bbf792762d40"
+    }
+  ],
+  "Environment": {
+    "BloomIntensity": 0.4000000059604645,
+    "BloomThreshold": 1.0,
+    "EnableBloom": true,
+    "EnableFog": false,
+    "EnableSSAO": true,
+    "EnableShadows": true,
+    "Exposure": 1.0,
+    "FogColor": [
+      0.5,
+      0.6000000238418579,
+      0.699999988079071
+    ],
+    "FogDensity": 0.009999999776482582,
+    "HDRIPath": "HDRI/Sky.hdr",
+    "SSAOBias": 0.019999999552965164,
+    "SSAOIntensity": 1.0,
+    "SSAORadius": 0.5,
+    "ShadowBias": 0.0005000000237487257,
+    "ShadowCascades": 3,
+    "ShadowDistance": 60.0,
+    "ShadowResolution": 2048,
+    "SkyIntensity": 1.0,
+    "ToneMapping": 0
+  },
+  "Name": "EngineShowcase",
+  "VelaScene": 1
+}

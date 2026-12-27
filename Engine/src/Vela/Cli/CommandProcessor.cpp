@@ -1,5 +1,8 @@
 #include "Vela/Cli/CommandProcessor.h"
 
+#include "Vela/Game/PlaySession.h"
+#include "Vela/Scene/ComponentProperties.h"
+
 #include "Vela/Core/FileSystem.h"
 #include "Vela/Core/Json.h"
 #include "Vela/Core/Log.h"
@@ -159,41 +162,6 @@ namespace Vela::Cli
             return names;
         }
 
-        bool IsKnownComponentType(const std::string& type)
-        {
-            return type == "transform" || type == "meshrenderer" || type == "camera" ||
-                type == "directionallight" || type == "pointlight" || type == "rigidbody" ||
-                type == "boxcollider" || type == "spherecollider" || type == "script" ||
-                type == "audiosource" || type == "audiolistener";
-        }
-
-        bool HasComponentByName(Entity entity, const std::string& type)
-        {
-            if (type == "transform")
-                return entity.HasComponent<TransformComponent>();
-            if (type == "meshrenderer")
-                return entity.HasComponent<MeshRendererComponent>();
-            if (type == "camera")
-                return entity.HasComponent<CameraComponent>();
-            if (type == "directionallight")
-                return entity.HasComponent<DirectionalLightComponent>();
-            if (type == "pointlight")
-                return entity.HasComponent<PointLightComponent>();
-            if (type == "rigidbody")
-                return entity.HasComponent<RigidBodyComponent>();
-            if (type == "boxcollider")
-                return entity.HasComponent<BoxColliderComponent>();
-            if (type == "spherecollider")
-                return entity.HasComponent<SphereColliderComponent>();
-            if (type == "script")
-                return entity.HasComponent<ScriptComponent>();
-            if (type == "audiosource")
-                return entity.HasComponent<AudioSourceComponent>();
-            if (type == "audiolistener")
-                return entity.HasComponent<AudioListenerComponent>();
-            return false;
-        }
-
         const char* BodyTypeToString(BodyType type)
         {
             switch (type)
@@ -247,12 +215,23 @@ namespace Vela::Cli
   prefab instantiate <path> [position=x,y,z] [parent=<entity>]
   prefab save <entity> <path>
   render screenshot <path.png> [width=160] [height=120]
+  physics info                            Play mode summary (bodies, steps, gravity) as JSON
+  physics raycast <x,y,z> <dx,dy,dz> <max>  Cast a ray and print the closest hit as JSON
+  physics gravity [x,y,z]                 Read or set world gravity
+  physics step [count]                    Advance the simulation by fixed steps
+  script list                             Print running script instances as JSON
+  script start <entity>                   Start the entity's script now
+  script stop <entity>                    Stop the entity's script
+  script run <path>                       Execute a script file once
+  simulate <seconds>                      Run scripts and physics for a number of seconds
   help
 
 <entity> is an entity name or its UUID. Component types: Transform, MeshRenderer, Camera,
 DirectionalLight, PointLight, RigidBody, BoxCollider, SphereCollider, Script, AudioSource,
 AudioListener. Scene and prefab paths resolve against the asset root (Assets/), while screenshot
-paths are plain filesystem paths relative to the working directory.)";
+paths are plain filesystem paths relative to the working directory.
+physics, script and simulate enter play mode: scripts run and physics steps until the scene is
+replaced with scene new or scene open.)";
     }
 
     CommandResult CommandProcessor::Execute(std::string_view line)
@@ -280,6 +259,12 @@ paths are plain filesystem paths relative to the working directory.)";
             return ExecutePrefab(rest);
         if (verb == "render")
             return ExecuteRender(rest);
+        if (verb == "physics")
+            return ExecutePhysics(rest);
+        if (verb == "script")
+            return ExecuteScriptCommand(rest);
+        if (verb == "simulate")
+            return ExecuteSimulate(rest);
 
         return CommandResult::Error("Unknown command '" + arguments[0] + "'. Run 'help' for the command list.");
     }
@@ -341,6 +326,7 @@ paths are plain filesystem paths relative to the working directory.)";
     {
         const std::string name = arguments.empty() ? "Untitled" : arguments[0];
         m_Scene = CreateScope<Scene>(name);
+        ResetPlaySession();
         m_ScenePath.clear();
         m_Dirty = false;
         return CommandResult::Ok("created scene '" + name + "'");
@@ -361,6 +347,7 @@ paths are plain filesystem paths relative to the working directory.)";
             return CommandResult::Error("failed to load scene: " + path.string());
 
         m_Scene = std::move(scene);
+        ResetPlaySession();
         m_ScenePath = FileSystem::ToGenericString(path);
         m_Dirty = false;
         return CommandResult::Ok("loaded scene '" + m_Scene->GetName() + "' with " +
@@ -864,29 +851,8 @@ paths are plain filesystem paths relative to the working directory.)";
         if (!entity)
             return CommandResult::Error(error);
 
-        const std::string type = ToLower(arguments[1]);
-        if (type == "meshrenderer")
-            entity.RemoveComponent<MeshRendererComponent>();
-        else if (type == "camera")
-            entity.RemoveComponent<CameraComponent>();
-        else if (type == "directionallight")
-            entity.RemoveComponent<DirectionalLightComponent>();
-        else if (type == "pointlight")
-            entity.RemoveComponent<PointLightComponent>();
-        else if (type == "rigidbody")
-            entity.RemoveComponent<RigidBodyComponent>();
-        else if (type == "boxcollider")
-            entity.RemoveComponent<BoxColliderComponent>();
-        else if (type == "spherecollider")
-            entity.RemoveComponent<SphereColliderComponent>();
-        else if (type == "script")
-            entity.RemoveComponent<ScriptComponent>();
-        else if (type == "audiosource")
-            entity.RemoveComponent<AudioSourceComponent>();
-        else if (type == "audiolistener")
-            entity.RemoveComponent<AudioListenerComponent>();
-        else
-            return CommandResult::Error("cannot remove component '" + arguments[1] + "'");
+        if (!Properties::RemoveComponent(*m_Scene, entity, arguments[1], error))
+            return CommandResult::Error(error);
 
         m_Dirty = true;
         return CommandResult::Ok("removed " + arguments[1] + " from '" + entity.GetName() + "'");
@@ -1058,6 +1024,246 @@ paths are plain filesystem paths relative to the working directory.)";
     }
 
     // -------------------------------------------------------------------------
+    // physics, scripts and simulation
+    // -------------------------------------------------------------------------
+
+    // Play mode is shared by the physics, script and simulate commands: the first
+    // one starts it, and every later command sees the same running world.
+    PlaySession& CommandProcessor::GetPlaySession()
+    {
+        if (!m_Session || m_SessionScene != m_Scene.get())
+        {
+            m_Session = CreateScope<PlaySession>(*m_Scene);
+            m_SessionScene = m_Scene.get();
+        }
+
+        if (!m_Session->IsPlaying())
+            m_Session->Start();
+
+        return *m_Session;
+    }
+
+    void CommandProcessor::ResetPlaySession()
+    {
+        m_Session.reset();
+        m_SessionScene = nullptr;
+    }
+
+    CommandResult CommandProcessor::ExecutePhysics(const Arguments& arguments)
+    {
+        if (arguments.empty())
+            return CommandResult::Error("physics needs a subcommand: info, raycast, gravity, step");
+
+        const std::string subcommand = ToLower(arguments[0]);
+        const Arguments rest(arguments.begin() + 1, arguments.end());
+
+        if (subcommand == "info")
+            return ExecutePhysicsInfo();
+        if (subcommand == "raycast")
+            return ExecutePhysicsRaycast(rest);
+        if (subcommand == "gravity")
+            return ExecutePhysicsGravity(rest);
+        if (subcommand == "step")
+            return ExecutePhysicsStep(rest);
+
+        return CommandResult::Error("Unknown physics subcommand '" + arguments[0] + "'");
+    }
+
+    CommandResult CommandProcessor::ExecutePhysicsInfo()
+    {
+        PlaySession& session = GetPlaySession();
+        const PhysicsWorld& physics = session.GetPhysics();
+
+        json info;
+        info["bodies"] = physics.GetBodyCount();
+        info["steps"] = physics.GetStepCount();
+        info["ticks"] = session.GetTickCount();
+        info["gravity"] = VectorToJson(physics.GetGravity());
+        info["scripts"] = session.GetScripts().GetInstanceCount();
+        return CommandResult::Ok(Json::Serialize(info));
+    }
+
+    CommandResult CommandProcessor::ExecutePhysicsRaycast(const Arguments& arguments)
+    {
+        if (arguments.size() < 3)
+            return CommandResult::Error("usage: physics raycast <x,y,z> <dx,dy,dz> <maxDistance>");
+
+        Vector3 origin(0.0f);
+        Vector3 direction(0.0f);
+        float maxDistance = 0.0f;
+
+        if (!ParseVector3(arguments[0], origin))
+            return CommandResult::Error("origin expects x,y,z");
+        if (!ParseVector3(arguments[1], direction))
+            return CommandResult::Error("direction expects dx,dy,dz");
+        if (!ParseFloat(arguments[2], maxDistance) || maxDistance <= 0.0f)
+            return CommandResult::Error("maxDistance expects a positive number");
+
+        const PhysicsWorld& physics = GetPlaySession().GetPhysics();
+
+        json result;
+        RaycastHit hit;
+        result["hit"] = physics.Raycast(origin, direction, maxDistance, hit);
+        if (result["hit"].get<bool>())
+        {
+            result["entity"] = hit.HitEntity ? hit.HitEntity.GetName() : "";
+            result["uuid"] = hit.HitEntity ? hit.HitEntity.GetUUID().ToString() : "";
+            result["distance"] = hit.Distance;
+            result["position"] = VectorToJson(hit.Position);
+            result["normal"] = VectorToJson(hit.Normal);
+        }
+
+        return CommandResult::Ok(Json::Serialize(result));
+    }
+
+    CommandResult CommandProcessor::ExecutePhysicsGravity(const Arguments& arguments)
+    {
+        PlaySession& session = GetPlaySession();
+
+        if (!arguments.empty())
+        {
+            Vector3 gravity(0.0f);
+            if (!ParseVector3(arguments[0], gravity))
+                return CommandResult::Error("gravity expects x,y,z");
+            session.GetPhysics().SetGravity(gravity);
+        }
+
+        json result;
+        result["gravity"] = VectorToJson(session.GetPhysics().GetGravity());
+        return CommandResult::Ok(Json::Serialize(result));
+    }
+
+    CommandResult CommandProcessor::ExecutePhysicsStep(const Arguments& arguments)
+    {
+        uint32_t steps = 1;
+        if (!arguments.empty() && (!ParseUInt(arguments[0], steps) || steps == 0 || steps > 100000))
+            return CommandResult::Error("steps expects a positive integer");
+
+        PlaySession& session = GetPlaySession();
+        session.StepFixed(steps);
+
+        json result;
+        result["steps"] = steps;
+        result["ticks"] = session.GetTickCount();
+        result["bodies"] = session.GetPhysics().GetBodyCount();
+        return CommandResult::Ok(Json::Serialize(result));
+    }
+
+    CommandResult CommandProcessor::ExecuteScriptCommand(const Arguments& arguments)
+    {
+        if (arguments.empty())
+            return CommandResult::Error("script needs a subcommand: list, start, stop, run");
+
+        const std::string subcommand = ToLower(arguments[0]);
+        const Arguments rest(arguments.begin() + 1, arguments.end());
+
+        if (subcommand == "list")
+            return ExecuteScriptList();
+        if (subcommand == "start")
+            return ExecuteScriptStart(rest);
+        if (subcommand == "stop")
+            return ExecuteScriptStop(rest);
+        if (subcommand == "run")
+            return ExecuteScriptRun(rest);
+
+        return CommandResult::Error("Unknown script subcommand '" + arguments[0] + "'");
+    }
+
+    CommandResult CommandProcessor::ExecuteScriptList()
+    {
+        PlaySession& session = GetPlaySession();
+
+        json scripts = json::array();
+        for (const ScriptInstanceInfo& instance : session.GetScripts().GetInstances())
+        {
+            const Entity entity = m_Scene->FindEntityByUUID(instance.Entity);
+
+            json item;
+            item["entity"] = entity ? entity.GetName() : "";
+            item["uuid"] = instance.Entity.ToString();
+            item["path"] = instance.Path;
+            item["failed"] = instance.Failed;
+            scripts.push_back(item);
+        }
+
+        json result;
+        result["count"] = scripts.size();
+        result["scripts"] = scripts;
+        return CommandResult::Ok(Json::Serialize(result));
+    }
+
+    CommandResult CommandProcessor::ExecuteScriptStart(const Arguments& arguments)
+    {
+        if (arguments.empty())
+            return CommandResult::Error("usage: script start <entity>");
+
+        std::string error;
+        const Entity entity = FindEntity(arguments[0], error);
+        if (!entity)
+            return CommandResult::Error(error);
+
+        if (!GetPlaySession().GetScripts().StartEntity(entity, error))
+            return CommandResult::Error(error);
+
+        return CommandResult::Ok("started script on '" + entity.GetName() + "'");
+    }
+
+    CommandResult CommandProcessor::ExecuteScriptStop(const Arguments& arguments)
+    {
+        if (arguments.empty())
+            return CommandResult::Error("usage: script stop <entity>");
+
+        std::string error;
+        const Entity entity = FindEntity(arguments[0], error);
+        if (!entity)
+            return CommandResult::Error(error);
+
+        GetPlaySession().GetScripts().StopEntity(entity);
+        return CommandResult::Ok("stopped script on '" + entity.GetName() + "'");
+    }
+
+    CommandResult CommandProcessor::ExecuteScriptRun(const Arguments& arguments)
+    {
+        if (arguments.empty())
+            return CommandResult::Error("usage: script run <path>");
+
+        std::string error;
+        if (!GetPlaySession().GetScripts().RunFile(arguments[0], error))
+            return CommandResult::Error(error);
+
+        return CommandResult::Ok("ran script " + arguments[0]);
+    }
+
+    CommandResult CommandProcessor::ExecuteSimulate(const Arguments& arguments)
+    {
+        if (arguments.empty())
+            return CommandResult::Error("usage: simulate <seconds>");
+
+        float seconds = 0.0f;
+        if (!ParseFloat(arguments[0], seconds) || seconds <= 0.0f || seconds > 600.0f)
+            return CommandResult::Error("seconds expects a number between 0 and 600");
+
+        PlaySession& session = GetPlaySession();
+        const uint32_t steps = static_cast<uint32_t>(std::lround(seconds / PlaySession::FixedTimeStep));
+        session.StepFixed(steps);
+
+        size_t failedScripts = 0;
+        for (const ScriptInstanceInfo& instance : session.GetScripts().GetInstances())
+            failedScripts += instance.Failed ? 1 : 0;
+
+        json result;
+        const double simulatedSeconds = static_cast<double>(steps) * static_cast<double>(PlaySession::FixedTimeStep);
+        result["seconds"] = std::round(simulatedSeconds * 10000.0) / 10000.0;
+        result["steps"] = steps;
+        result["ticks"] = session.GetTickCount();
+        result["entities"] = m_Scene->GetEntityCount();
+        result["bodies"] = session.GetPhysics().GetBodyCount();
+        result["scripts"] = session.GetScripts().GetInstanceCount();
+        result["failedScripts"] = failedScripts;
+        return CommandResult::Ok(Json::Serialize(result));
+    }
+
+    // -------------------------------------------------------------------------
     // helpers
     // -------------------------------------------------------------------------
 
@@ -1084,95 +1290,12 @@ paths are plain filesystem paths relative to the working directory.)";
 
     bool CommandProcessor::AddComponentByName(Entity entity, std::string_view typeName, std::string& outError)
     {
-        const std::string type = ToLower(typeName);
-
-        if (type == "transform")
-        {
-            if (!entity.HasComponent<TransformComponent>())
-                entity.AddComponent<TransformComponent>();
-        }
-        else if (type == "meshrenderer")
-        {
-            if (!entity.HasComponent<MeshRendererComponent>())
-                entity.AddComponent<MeshRendererComponent>();
-        }
-        else if (type == "camera")
-        {
-            if (!entity.HasComponent<CameraComponent>())
-                entity.AddComponent<CameraComponent>();
-        }
-        else if (type == "directionallight")
-        {
-            if (!entity.HasComponent<DirectionalLightComponent>())
-                entity.AddComponent<DirectionalLightComponent>();
-        }
-        else if (type == "pointlight")
-        {
-            if (!entity.HasComponent<PointLightComponent>())
-                entity.AddComponent<PointLightComponent>();
-        }
-        else if (type == "rigidbody")
-        {
-            if (!entity.HasComponent<RigidBodyComponent>())
-                entity.AddComponent<RigidBodyComponent>();
-        }
-        else if (type == "boxcollider")
-        {
-            if (!entity.HasComponent<BoxColliderComponent>())
-                entity.AddComponent<BoxColliderComponent>();
-        }
-        else if (type == "spherecollider")
-        {
-            if (!entity.HasComponent<SphereColliderComponent>())
-                entity.AddComponent<SphereColliderComponent>();
-        }
-        else if (type == "script")
-        {
-            if (!entity.HasComponent<ScriptComponent>())
-                entity.AddComponent<ScriptComponent>();
-        }
-        else if (type == "audiosource")
-        {
-            if (!entity.HasComponent<AudioSourceComponent>())
-                entity.AddComponent<AudioSourceComponent>();
-        }
-        else if (type == "audiolistener")
-        {
-            if (!entity.HasComponent<AudioListenerComponent>())
-                entity.AddComponent<AudioListenerComponent>();
-        }
-        else
-        {
-            outError = "unknown component type '" + std::string(typeName) + "'";
-            return false;
-        }
-
-        return true;
+        return Properties::AddComponent(*m_Scene, entity, typeName, outError);
     }
 
     bool CommandProcessor::ApplyProperties(Entity entity, std::string_view typeName, const Arguments& properties,
         std::string& outError)
     {
-        const std::string type = ToLower(typeName);
-
-        if (!IsKnownComponentType(type))
-        {
-            outError = "unknown component type '" + std::string(typeName) + "'";
-            return false;
-        }
-
-        if (!HasComponentByName(entity, type))
-        {
-            outError = "entity '" + entity.GetName() + "' has no " + std::string(typeName) + " component";
-            return false;
-        }
-
-        auto fail = [&](const std::string& key, const std::string& expected)
-        {
-            outError = std::string(typeName) + "." + key + " expects " + expected;
-            return false;
-        };
-
         for (const std::string& property : properties)
         {
             const size_t separator = property.find('=');
@@ -1182,322 +1305,10 @@ paths are plain filesystem paths relative to the working directory.)";
                 return false;
             }
 
-            const std::string key = ToLower(property.substr(0, separator));
+            const std::string key = property.substr(0, separator);
             const std::string value = property.substr(separator + 1);
-
-            if (type == "transform")
-            {
-                auto& transform = entity.GetComponent<TransformComponent>().Local;
-                Vector3 vector;
-                if (key == "position" || key == "translation")
-                {
-                    if (!ParseVector3(value, vector))
-                        return fail(key, "x,y,z");
-                    transform.Translation = vector;
-                }
-                else if (key == "rotation")
-                {
-                    if (!ParseVector3(value, vector))
-                        return fail(key, "x,y,z (degrees)");
-                    transform.Rotation = vector;
-                }
-                else if (key == "scale")
-                {
-                    if (!ParseVector3(value, vector))
-                        return fail(key, "x,y,z");
-                    transform.Scale = vector;
-                }
-                else
-                {
-                    outError = "unknown Transform property '" + key + "'";
-                    return false;
-                }
-            }
-            else if (type == "meshrenderer")
-            {
-                auto& mesh = entity.GetComponent<MeshRendererComponent>();
-                if (key == "mesh")
-                    mesh.MeshPath = value;
-                else if (key == "material")
-                    mesh.MaterialPath = value;
-                else if (key == "primitive")
-                {
-                    if (!ParseUInt(value, mesh.PrimitiveIndex))
-                        return fail(key, "an integer");
-                }
-                else if (key == "visible" || key == "castshadows" || key == "receiveshadows")
-                {
-                    bool flag = false;
-                    if (!ParseBool(value, flag))
-                        return fail(key, "true or false");
-                    if (key == "visible")
-                        mesh.Visible = flag;
-                    else if (key == "castshadows")
-                        mesh.CastShadows = flag;
-                    else
-                        mesh.ReceiveShadows = flag;
-                }
-                else
-                {
-                    outError = "unknown MeshRenderer property '" + key + "'";
-                    return false;
-                }
-            }
-            else if (type == "camera")
-            {
-                auto& camera = entity.GetComponent<CameraComponent>();
-                float number = 0.0f;
-                if (key == "primary" || key == "orthographic")
-                {
-                    bool flag = false;
-                    if (!ParseBool(value, flag))
-                        return fail(key, "true or false");
-                    if (key == "primary")
-                        camera.Primary = flag;
-                    else
-                        camera.Orthographic = flag;
-                }
-                else if (key == "fov" || key == "orthographicsize" || key == "near" || key == "far")
-                {
-                    if (!ParseFloat(value, number))
-                        return fail(key, "a number");
-                    if (key == "fov")
-                        camera.FieldOfView = std::clamp(number, 1.0f, 179.0f);
-                    else if (key == "orthographicsize")
-                        camera.OrthographicSize = std::max(number, 0.001f);
-                    else if (key == "near")
-                        camera.NearClip = std::max(number, 0.0001f);
-                    else
-                        camera.FarClip = std::max(number, camera.NearClip + 0.001f);
-                }
-                else
-                {
-                    outError = "unknown Camera property '" + key + "'";
-                    return false;
-                }
-            }
-            else if (type == "directionallight")
-            {
-                auto& light = entity.GetComponent<DirectionalLightComponent>();
-                float number = 0.0f;
-                if (key == "color")
-                {
-                    if (!ParseVector3(value, light.Color))
-                        return fail(key, "r,g,b");
-                }
-                else if (key == "intensity" || key == "bias")
-                {
-                    if (!ParseFloat(value, number))
-                        return fail(key, "a number");
-                    if (key == "intensity")
-                        light.Intensity = std::max(number, 0.0f);
-                    else
-                        light.ShadowBias = number;
-                }
-                else if (key == "castshadows")
-                {
-                    if (!ParseBool(value, light.CastShadows))
-                        return fail(key, "true or false");
-                }
-                else
-                {
-                    outError = "unknown DirectionalLight property '" + key + "'";
-                    return false;
-                }
-            }
-            else if (type == "pointlight")
-            {
-                auto& light = entity.GetComponent<PointLightComponent>();
-                float number = 0.0f;
-                if (key == "color")
-                {
-                    if (!ParseVector3(value, light.Color))
-                        return fail(key, "r,g,b");
-                }
-                else if (key == "intensity" || key == "radius")
-                {
-                    if (!ParseFloat(value, number))
-                        return fail(key, "a number");
-                    if (key == "intensity")
-                        light.Intensity = std::max(number, 0.0f);
-                    else
-                        light.Radius = std::max(number, 0.001f);
-                }
-                else
-                {
-                    outError = "unknown PointLight property '" + key + "'";
-                    return false;
-                }
-            }
-            else if (type == "rigidbody")
-            {
-                auto& body = entity.GetComponent<RigidBodyComponent>();
-                float number = 0.0f;
-                if (key == "type")
-                {
-                    const std::string bodyType = ToLower(value);
-                    if (bodyType == "static")
-                        body.Type = BodyType::Static;
-                    else if (bodyType == "dynamic")
-                        body.Type = BodyType::Dynamic;
-                    else if (bodyType == "kinematic")
-                        body.Type = BodyType::Kinematic;
-                    else
-                        return fail(key, "static, dynamic or kinematic");
-                }
-                else if (key == "mass" || key == "restitution" || key == "friction" || key == "lineardamping" ||
-                    key == "angulardamping")
-                {
-                    if (!ParseFloat(value, number))
-                        return fail(key, "a number");
-                    if (key == "mass")
-                        body.Mass = std::max(number, 0.001f);
-                    else if (key == "restitution")
-                        body.Restitution = std::clamp(number, 0.0f, 1.0f);
-                    else if (key == "friction")
-                        body.Friction = std::max(number, 0.0f);
-                    else if (key == "lineardamping")
-                        body.LinearDamping = std::max(number, 0.0f);
-                    else
-                        body.AngularDamping = std::max(number, 0.0f);
-                }
-                else if (key == "gravity" || key == "freezerotation")
-                {
-                    bool flag = false;
-                    if (!ParseBool(value, flag))
-                        return fail(key, "true or false");
-                    if (key == "gravity")
-                        body.UseGravity = flag;
-                    else
-                        body.FreezeRotation = flag;
-                }
-                else
-                {
-                    outError = "unknown RigidBody property '" + key + "'";
-                    return false;
-                }
-            }
-            else if (type == "boxcollider")
-            {
-                auto& collider = entity.GetComponent<BoxColliderComponent>();
-                if (key == "halfextents")
-                {
-                    if (!ParseVector3(value, collider.HalfExtents))
-                        return fail(key, "x,y,z");
-                }
-                else if (key == "offset")
-                {
-                    if (!ParseVector3(value, collider.Offset))
-                        return fail(key, "x,y,z");
-                }
-                else if (key == "trigger")
-                {
-                    if (!ParseBool(value, collider.IsTrigger))
-                        return fail(key, "true or false");
-                }
-                else
-                {
-                    outError = "unknown BoxCollider property '" + key + "'";
-                    return false;
-                }
-            }
-            else if (type == "spherecollider")
-            {
-                auto& collider = entity.GetComponent<SphereColliderComponent>();
-                if (key == "radius")
-                {
-                    if (!ParseFloat(value, collider.Radius))
-                        return fail(key, "a number");
-                    collider.Radius = std::max(collider.Radius, 0.001f);
-                }
-                else if (key == "offset")
-                {
-                    if (!ParseVector3(value, collider.Offset))
-                        return fail(key, "x,y,z");
-                }
-                else if (key == "trigger")
-                {
-                    if (!ParseBool(value, collider.IsTrigger))
-                        return fail(key, "true or false");
-                }
-                else
-                {
-                    outError = "unknown SphereCollider property '" + key + "'";
-                    return false;
-                }
-            }
-            else if (type == "script")
-            {
-                auto& script = entity.GetComponent<ScriptComponent>();
-                if (key == "script" || key == "path")
-                    script.ScriptPath = value;
-                else if (key == "enabled")
-                {
-                    if (!ParseBool(value, script.Enabled))
-                        return fail(key, "true or false");
-                }
-                else
-                {
-                    outError = "unknown Script property '" + key + "'";
-                    return false;
-                }
-            }
-            else if (type == "audiosource")
-            {
-                auto& audio = entity.GetComponent<AudioSourceComponent>();
-                float number = 0.0f;
-                if (key == "clip")
-                    audio.ClipPath = value;
-                else if (key == "volume" || key == "pitch" || key == "spatialblend" || key == "mindistance" ||
-                    key == "maxdistance")
-                {
-                    if (!ParseFloat(value, number))
-                        return fail(key, "a number");
-                    if (key == "volume")
-                        audio.Volume = std::clamp(number, 0.0f, 1.0f);
-                    else if (key == "pitch")
-                        audio.Pitch = std::max(number, 0.01f);
-                    else if (key == "spatialblend")
-                        audio.SpatialBlend = std::clamp(number, 0.0f, 1.0f);
-                    else if (key == "mindistance")
-                        audio.MinDistance = std::max(number, 0.0f);
-                    else
-                        audio.MaxDistance = std::max(number, audio.MinDistance);
-                }
-                else if (key == "loop" || key == "playonstart")
-                {
-                    bool flag = false;
-                    if (!ParseBool(value, flag))
-                        return fail(key, "true or false");
-                    if (key == "loop")
-                        audio.Loop = flag;
-                    else
-                        audio.PlayOnStart = flag;
-                }
-                else
-                {
-                    outError = "unknown AudioSource property '" + key + "'";
-                    return false;
-                }
-            }
-            else if (type == "audiolistener")
-            {
-                if (key == "primary")
-                {
-                    if (!ParseBool(value, entity.GetComponent<AudioListenerComponent>().Primary))
-                        return fail(key, "true or false");
-                }
-                else
-                {
-                    outError = "unknown AudioListener property '" + key + "'";
-                    return false;
-                }
-            }
-            else
-            {
-                outError = "unknown component type '" + std::string(typeName) + "'";
+            if (!Properties::SetPropertyFromString(*m_Scene, entity, typeName, key, value, outError))
                 return false;
-            }
         }
 
         return true;

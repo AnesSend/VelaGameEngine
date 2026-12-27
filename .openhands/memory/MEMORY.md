@@ -9,6 +9,14 @@
   - lavapipe resolves implicit-LOD `texture()` to NaN when screen-space derivatives are zero
     (flat normal). Bloom then spreads NaN over the frame => black screen. Use `textureLod(..., 0.0)`
     for IBL/shadow/SSAO/skybox lookups.
+- Play mode is one code path: `PlaySession` (scripts -> fixed 1/60 s physics tick) is driven by
+  `VelaPlayer`, `VelaCli simulate` and the gameplay tests. Component/property names live only in
+  `Vela/Scene/ComponentProperties` (CLI + Lua both call it).
+- Authoring writes: `VelaCli`/`VelaPlayer` resolve the asset root to `<exe dir>/Assets`, i.e. the
+  staged `build/bin/Assets` that the build re-copies from `Assets/`. Use `--assets ../Assets` when
+  a command must write into the repository.
+- Volatile constant buffers need bounded frames in flight (3 event-query slots in `Renderer::Data`);
+  otherwise NVRHI logs "maxVersions ... is insufficient" forever. See AGENTS.md.
 - Scene: entities always get Transform + Relationship components on creation; destroying a parent
   destroys its children; `Scene::GetComponent` asserts when the component is missing, so command
   code must check `HasComponent` first.

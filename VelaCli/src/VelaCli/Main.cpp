@@ -6,6 +6,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <iostream>
 #include <string>
 
@@ -18,6 +19,7 @@ namespace
         std::printf("  --command \"<command>\"   Run one command\n");
         std::printf("  --script <path>         Run a file of commands\n");
         std::printf("  --scene <path>          Load a scene before running commands\n");
+        std::printf("  --assets <path>         Use this asset root instead of the staged Assets/\n");
         std::printf("  --version               Print the engine version\n");
         std::printf("  --help                  Print this help\n\n");
         std::printf("%s\n", Vela::Cli::CommandProcessor::GetHelpText());
@@ -36,6 +38,7 @@ int main(int argc, char** argv)
     std::string command;
     std::string scriptPath;
     std::string scenePath;
+    std::string assetsPath;
     bool printVersion = false;
     bool printHelp = false;
 
@@ -62,12 +65,28 @@ int main(int argc, char** argv)
         {
             scenePath = argv[++index];
         }
+        else if (std::strcmp(argument, "--assets") == 0 && index + 1 < argc)
+        {
+            assetsPath = argv[++index];
+        }
         else
         {
             // Anything else is part of the command, so `VelaCli scene info` works
             // without the --command flag.
             command = command.empty() ? std::string(argument) : command + " " + argument;
         }
+    }
+
+    if (!assetsPath.empty())
+    {
+        const std::filesystem::path root = std::filesystem::weakly_canonical(std::filesystem::absolute(assetsPath));
+        if (!Vela::FileSystem::IsDirectory(root))
+        {
+            std::fprintf(stderr, "error: asset root '%s' is not a directory\n", assetsPath.c_str());
+            Vela::Log::Shutdown();
+            return 1;
+        }
+        Vela::VFS::SetAssetRoot(root);
     }
 
     if (printVersion)
@@ -109,7 +128,12 @@ int main(int argc, char** argv)
         }
 
         const Vela::Cli::CommandResult result = processor.ExecuteScript(script);
-        if (!result.Success)
+        if (result.Success)
+        {
+            if (!result.Output.empty())
+                std::printf("%s\n", result.Output.c_str());
+        }
+        else
         {
             std::fprintf(stderr, "error: %s\n", result.Output.c_str());
             exitCode = 1;
