@@ -16,7 +16,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential cmake ninja-build pkg-config \
+            build-essential cmake ninja-build pkg-config glslang-tools \
             libvulkan-dev mesa-vulkan-drivers vulkan-tools \
             libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
             libwayland-dev wayland-protocols libxkbcommon-dev
@@ -46,18 +46,19 @@ jobs:
           path: build/bin/TestOutput/*.png
           if-no-files-found: ignore
 
+  # The runners have no GPU and no software Vulkan ICD on Windows, so this job
+  # verifies that the engine still compiles with MSVC; the tests run on Linux.
   windows:
-    name: Windows build and tests
+    name: Windows build
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
+
+      - name: Install the Vulkan SDK
+        run: choco install vulkan-sdk --no-progress -y
 
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 
       - name: Build
         run: cmake --build build --config Release -j 4
-
-      - name: Unit tests
-        working-directory: build/bin
-        run: .\VelaTests.exe --verbose
