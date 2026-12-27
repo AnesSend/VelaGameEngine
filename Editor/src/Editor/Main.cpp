@@ -121,6 +121,19 @@ namespace
 #endif
     }
 
+    Vela::BackendKind ParseBackend(const char* name)
+    {
+        if (std::strcmp(name, "vulkan") == 0)
+            return Vela::BackendKind::Vulkan;
+        if (std::strcmp(name, "opengl") == 0 || std::strcmp(name, "gl") == 0)
+            return Vela::BackendKind::OpenGL;
+        if (std::strcmp(name, "auto") == 0)
+            return Vela::BackendKind::Auto;
+
+        std::fprintf(stderr, "warning: unknown backend '%s', using auto\n", name);
+        return Vela::BackendKind::Auto;
+    }
+
     void PrintUsage()
     {
         std::printf("%s editor %s\n\n", Vela::EngineName, Vela::EngineVersionString);
@@ -137,6 +150,7 @@ namespace
         std::printf("  --select <name>       Select and frame the named entity on startup\n");
         std::printf("  --play                Enter play mode on startup\n");
         std::printf("  --export <dir>        Export the scene to a runnable folder and exit\n");
+        std::printf("  --backend <name>      vulkan, opengl or auto (default: auto)\n");
         std::printf("  --log <path>          Write the log to this file (default: VelaEditor.log)\n");
         std::printf("  --help                Print this help\n\n");
         std::printf("Everything the editor can do is also a VelaCli command, so the same scene can be\n");
@@ -216,6 +230,8 @@ int main(int argc, char** argv)
             options.PlayOnStart = true;
         else if (std::strcmp(argument, "--export") == 0 && hasValue)
             options.ExportPath = argv[++index];
+        else if (std::strcmp(argument, "--backend") == 0 && hasValue)
+            options.Backend = ParseBackend(argv[++index]);
         else if (std::strcmp(argument, "--log") == 0 && hasValue)
             ++index;
         else

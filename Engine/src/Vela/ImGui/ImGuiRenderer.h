@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Vela/Core/Base.h"
-#include "Vela/Renderer/Renderer.h"
+#include "Vela/Renderer/VulkanRenderer.h"
 #include "Vela/Renderer/ShaderLibrary.h"
 
 #include <nvrhi/nvrhi.h>
@@ -12,9 +12,9 @@ struct GLFWwindow;
 
 namespace Vela
 {
-    // Draws Dear ImGui through NVRHI, so the editor UI shares one device, one
-    // command list and one frame with the renderer instead of fighting it for the
-    // swapchain. Textures handed to ImGui::Image are plain nvrhi textures.
+    // Dear ImGui on NVRHI, used by the Vulkan backend so the editor UI shares one
+    // device, one command list and one frame with the renderer instead of fighting it
+    // for the swapchain. Textures handed to ImGui::Image are plain nvrhi textures.
     class ImGuiRenderer
     {
     public:
@@ -24,7 +24,7 @@ namespace Vela
         ImGuiRenderer(const ImGuiRenderer&) = delete;
         ImGuiRenderer& operator=(const ImGuiRenderer&) = delete;
 
-        bool Init(GLFWwindow* window, Renderer& renderer);
+        bool Init(GLFWwindow* window, VulkanRenderer& renderer);
         void Shutdown();
         bool IsInitialized() const { return m_Initialized; }
 
@@ -54,7 +54,7 @@ namespace Vela
         Scope<Data> m_Data;
         Scope<ShaderLibrary> m_Shaders;
         nvrhi::IDevice* m_Device = nullptr;
-        Renderer* m_Renderer = nullptr;
+        VulkanRenderer* m_Renderer = nullptr;
         GLFWwindow* m_Window = nullptr;
         bool m_Initialized = false;
         bool m_FrameOpen = false;

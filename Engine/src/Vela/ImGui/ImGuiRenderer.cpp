@@ -51,7 +51,7 @@ namespace Vela
         return reinterpret_cast<nvrhi::ITexture*>(static_cast<uintptr_t>(textureID));
     }
 
-    bool ImGuiRenderer::Init(GLFWwindow* window, Renderer& renderer)
+    bool ImGuiRenderer::Init(GLFWwindow* window, VulkanRenderer& renderer)
     {
         if (m_Initialized)
             return true;

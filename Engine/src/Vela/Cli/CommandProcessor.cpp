@@ -1045,8 +1045,8 @@ Exports/<scene name> and needs the scene to be saved first.)";
             renderer.EndFrame();
         }
 
-        nvrhi::ITexture* display = renderer.GetDisplayTexture();
-        const bool saved = display != nullptr && renderer.SaveTextureToPNG(display, outputPath);
+        const TextureHandle display = renderer.GetDisplayTexture();
+        const bool saved = display && renderer.SaveTextureToPNG(display, outputPath);
         renderer.Shutdown();
 
         if (!rendered)

@@ -71,6 +71,33 @@ Follow [Hazel](https://docs.hazelengine.com/HazelForEngineers/DeveloperGuide#nam
   the definition silently gets a different name and only the Windows link fails:
   `FileSystem::CopyFileTo` exists for exactly this reason.
 
+## Graphics backends
+
+The renderer is split into a facade and one backend per graphics API:
+
+- `Renderer` (`Engine/src/Vela/Renderer/Renderer.{h,cpp}`) owns the window and the selected
+  backend. It is the only type the editor, the runtime, the CLI and the tests use.
+- `RendererBackend` (`RendererBackend.h`) is the API: frame lifecycle, scene rendering, offscreen
+  readback, Dear ImGui. `VulkanRenderer` and `OpenGLRenderer` implement it.
+- `GraphicsTypes.h` holds the API-agnostic types: `BackendKind`, `TextureHandle`, `RendererSpec`,
+  `RendererStats`, `GraphicsCapabilities`.
+
+Rules:
+
+- **Nothing above `RendererBackend` may include a Vulkan, nvrhi or OpenGL header.** The editor and
+  the runtime deal in `TextureHandle`, never in backend textures.
+- **The backend owns the window.** Vulkan needs `GLFW_NO_API`, OpenGL needs a 4.0 core context, so
+  the facade creates the window with the hints of the chosen backend. Call `Renderer::GetWindow()`;
+  do not create windows anywhere else.
+- **Backends own their Dear ImGui bindings.** The editor calls `BeginUiFrame`/`EndUiFrame`/
+  `RenderUi(capture)`; each backend has its own ImGui renderer (NVRHI, or OpenGL).
+- **Report unsupported features, never silently skip them.** Fill `GraphicsCapabilities` in
+  `Init` and log `DescribeCapabilities()`; a user on old hardware must see what was disabled.
+- **Selection**: `RendererSpec::Backend` (`Auto` prefers Vulkan, falls back to OpenGL). `--backend
+  vulkan|opengl` on the editor and the runtime, `VELA_BACKEND` for everything else.
+- `docs/OpenGLBackend.md` records the target hardware, the GL 4.0 baseline and the feature parity
+  table. Update it when either backend changes what it supports.
+
 ## Renderer invariants (learned the hard way)
 
 - **Push constants must be declared in the binding layout that the pipeline uses.** A pipeline layout

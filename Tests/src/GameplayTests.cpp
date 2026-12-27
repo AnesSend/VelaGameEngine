@@ -310,8 +310,8 @@ VELA_TEST(Gameplay, ShowcaseSceneRenders)
     renderer.RenderScene(scene);
     renderer.EndFrame();
 
-    nvrhi::ITexture* display = renderer.GetDisplayTexture();
-    VELA_REQUIRE(display != nullptr);
+    const TextureHandle display = renderer.GetDisplayTexture();
+    VELA_REQUIRE(display);
 
     const std::filesystem::path output = FileSystem::GetCurrentWorkingDirectory() / "TestOutput" / "Showcase.png";
     FileSystem::CreateDirectories(FileSystem::GetParent(output));

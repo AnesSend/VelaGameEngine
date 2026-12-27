@@ -43,10 +43,10 @@ VELA_TEST(Renderer, HeadlessClearColor)
     renderer.Instance.ClearToColor(Vector4(0.25f, 0.5f, 0.75f, 1.0f));
     renderer.Instance.EndFrame();
 
-    nvrhi::ITexture* display = renderer.Instance.GetDisplayTexture();
-    VELA_REQUIRE(display != nullptr);
-    VELA_REQUIRE_EQ(display->getDesc().width, 64u);
-    VELA_REQUIRE_EQ(display->getDesc().height, 64u);
+    const TextureHandle display = renderer.Instance.GetDisplayTexture();
+    VELA_REQUIRE(display);
+    VELA_REQUIRE_EQ(renderer.Instance.GetDisplayWidth(), 64u);
+    VELA_REQUIRE_EQ(renderer.Instance.GetDisplayHeight(), 64u);
 
     std::vector<uint8_t> pixels;
     uint32_t width = 0;
@@ -82,7 +82,7 @@ VELA_TEST(Renderer, HeadlessMultipleFrames)
         renderer.Instance.EndFrame();
     }
 
-    VELA_EXPECT_TRUE(renderer.Instance.GetDisplayTexture() != nullptr);
+    VELA_EXPECT_TRUE(renderer.Instance.GetDisplayTexture());
 }
 
 namespace
@@ -148,8 +148,8 @@ VELA_TEST(Renderer, RendersSceneWithGeometryAndLighting)
     VELA_EXPECT_TRUE(stats.ShadowCasters >= 2);
     VELA_EXPECT_TRUE(stats.Triangles > 0);
 
-    nvrhi::ITexture* display = renderer.Instance.GetDisplayTexture();
-    VELA_REQUIRE(display != nullptr);
+    const TextureHandle display = renderer.Instance.GetDisplayTexture();
+    VELA_REQUIRE(display);
 
     std::vector<uint8_t> pixels;
     uint32_t width = 0;
@@ -209,7 +209,7 @@ VELA_TEST(Renderer, RendersWithoutEnvironmentHdr)
     renderer.Instance.RenderScene(scene);
     renderer.Instance.EndFrame();
 
-    VELA_EXPECT_TRUE(renderer.Instance.GetDisplayTexture() != nullptr);
+    VELA_EXPECT_TRUE(renderer.Instance.GetDisplayTexture());
     VELA_EXPECT_TRUE(renderer.Instance.GetStats().VisibleObjects >= 1);
 }
 
@@ -236,10 +236,10 @@ VELA_TEST(Renderer, ResizeViewport)
         renderer.Instance.RenderScene(scene, view);
         renderer.Instance.EndFrame();
 
-        nvrhi::ITexture* display = renderer.Instance.GetDisplayTexture();
-        VELA_REQUIRE(display != nullptr);
-        VELA_EXPECT_EQ(display->getDesc().width, size);
-        VELA_EXPECT_EQ(display->getDesc().height, size);
+        const TextureHandle display = renderer.Instance.GetDisplayTexture();
+        VELA_REQUIRE(display);
+        VELA_EXPECT_EQ(renderer.Instance.GetDisplayWidth(), size);
+        VELA_EXPECT_EQ(renderer.Instance.GetDisplayHeight(), size);
         VELA_EXPECT_EQ(renderer.Instance.GetViewportWidth(), size);
     }
 }
@@ -270,4 +270,48 @@ VELA_TEST(Renderer, TransparentAndEmissiveMaterials)
     renderer.Instance.EndFrame();
 
     VELA_EXPECT_TRUE(renderer.Instance.GetStats().VisibleObjects >= 2);
+}
+
+VELA_TEST(Renderer, ReportsSelectedBackend)
+{
+    RendererSpec spec;
+    spec.Headless = true;
+    spec.Width = 32;
+    spec.Height = 32;
+    spec.Backend = BackendKind::Vulkan;
+
+    Renderer renderer;
+    VELA_REQUIRE(renderer.Init(spec));
+    VELA_EXPECT_EQ(renderer.GetBackendKind(), BackendKind::Vulkan);
+
+    const GraphicsCapabilities& capabilities = renderer.GetCapabilities();
+    VELA_EXPECT_FALSE(capabilities.DeviceName.empty());
+    VELA_EXPECT_FALSE(capabilities.ApiVersion.empty());
+    VELA_EXPECT_TRUE(capabilities.ShadowMapResolution > 0);
+    VELA_EXPECT_FALSE(DescribeCapabilities(capabilities).empty());
+    renderer.Shutdown();
+}
+
+VELA_TEST(Renderer, AutoBackendPicksOneThatWorks)
+{
+    RendererSpec spec;
+    spec.Headless = true;
+    spec.Width = 16;
+    spec.Height = 16;
+    spec.Backend = BackendKind::Auto;
+
+    Renderer renderer;
+    VELA_REQUIRE(renderer.Init(spec));
+    VELA_EXPECT_TRUE(renderer.GetBackendKind() != BackendKind::Auto);
+    VELA_EXPECT_TRUE(renderer.HasBackend());
+    renderer.Shutdown();
+    VELA_EXPECT_FALSE(renderer.HasBackend());
+    VELA_EXPECT_FALSE(renderer.BeginFrame());
+}
+
+VELA_TEST(Renderer, BackendNamesAreStable)
+{
+    VELA_EXPECT_STREQ(ToString(BackendKind::Vulkan), "Vulkan");
+    VELA_EXPECT_STREQ(ToString(BackendKind::OpenGL), "OpenGL");
+    VELA_EXPECT_STREQ(ToString(BackendKind::Auto), "Auto");
 }

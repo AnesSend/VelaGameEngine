@@ -5,13 +5,14 @@
 #include "Vela/Core/Version.h"
 #include "Vela/Editor/EditorCamera.h"
 #include "Vela/Editor/EditorState.h"
-#include "Vela/ImGui/ImGuiRenderer.h"
 #include "Vela/Renderer/Renderer.h"
 #include "Vela/Scene/ComponentProperties.h"
 #include "Vela/Scene/Scene.h"
 
-#include "ImGuizmo.h"
 #include "imgui.h"
+
+// ImGuizmo needs the Dear ImGui types, so imgui.h has to come first.
+#include "ImGuizmo.h"
 
 #include <GLFW/glfw3.h>
 
@@ -44,12 +45,10 @@ namespace Vela
         EditorOptions m_Options;
         GLFWwindow* m_Window = nullptr;
         Renderer m_Graphics;
-        ImGuiRenderer m_Ui;
         EditorState m_Editor;
         EditorCamera m_Camera;
 
         bool m_Running = false;
-        bool m_ImGuiReady = false;
         uint32_t m_FrameIndex = 0;
         double m_LastTime = 0.0;
         int m_FramebufferWidth = 0;
@@ -67,11 +66,6 @@ namespace Vela
         bool m_ShowSaveAs = false;
         bool m_ShowAbout = false;
         char m_PathBuffer[512] = {};
-
-        nvrhi::TextureHandle m_CaptureTexture;
-        nvrhi::TextureHandle m_UiTexture;
-        nvrhi::FramebufferHandle m_UiFramebuffer;
-        bool m_GlfwInitialized = false;
 
         bool Init();
         void Shutdown();
@@ -93,38 +87,14 @@ namespace Vela
         void ExportGame();
 
         bool SaveScreenshot(const std::filesystem::path& path);
-        bool CreateUiTarget();
-        nvrhi::IFramebuffer* GetUiFramebuffer();
-        nvrhi::ITexture* GetUiTexture();
         std::string DescribeSelection() const;
     };
 
     bool EditorApp::Impl::Init()
     {
-        if (!m_Options.Headless)
-        {
-            if (!glfwInit())
-            {
-                VELA_CORE_ERROR("Failed to initialize GLFW");
-                return false;
-            }
-
-            m_GlfwInitialized = true;
-            glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
-            glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
-            VELA_CORE_INFO("Creating the editor window (%ux%u, vsync %s)", m_Options.Width,
-                m_Options.Height, m_Options.VSync ? "on" : "off");
-            m_Window = glfwCreateWindow(static_cast<int>(m_Options.Width), static_cast<int>(m_Options.Height),
-                "Vela Editor", nullptr, nullptr);
-            if (!m_Window)
-            {
-                VELA_CORE_ERROR("Failed to create the editor window");
-                return false;
-            }
-        }
-
         RendererSpec spec;
-        spec.Window = m_Window;
+        spec.Backend = m_Options.Backend;
+        spec.Title = "Vela Editor";
         spec.Headless = m_Options.Headless;
         spec.Width = m_Options.Width;
         spec.Height = m_Options.Height;
@@ -136,16 +106,17 @@ namespace Vela
             return false;
         }
 
-        m_ImGuiReady = m_Ui.Init(m_Window, m_Graphics);
-        if (!m_ImGuiReady)
+        // The backend creates the window, because Vulkan and OpenGL cannot share one.
+        m_Window = m_Graphics.GetWindow();
+        if (!m_Options.Headless && !m_Window)
         {
-            VELA_CORE_ERROR("Failed to initialize the editor UI");
+            VELA_CORE_ERROR("Failed to create the editor window");
             return false;
         }
 
-        if (m_Options.Headless && !CreateUiTarget())
+        if (!m_Graphics.InitUi(m_Window))
         {
-            VELA_CORE_ERROR("Failed to create the offscreen editor target");
+            VELA_CORE_ERROR("Failed to initialize the editor UI");
             return false;
         }
 
@@ -194,67 +165,11 @@ namespace Vela
         if (m_Editor.IsPlaying())
             m_Editor.Stop();
 
-        m_CaptureTexture = nullptr;
-        m_UiFramebuffer = nullptr;
-        m_UiTexture = nullptr;
-        if (m_ImGuiReady)
-        {
-            m_Ui.Shutdown();
-            m_ImGuiReady = false;
-        }
-
+        // The renderer owns the Dear ImGui bindings and the window, so one call
+        // tears down the UI, the backend and GLFW in the right order.
         m_Graphics.Shutdown();
-
-        if (m_Window && m_GlfwInitialized)
-        {
-            glfwDestroyWindow(m_Window);
-            m_Window = nullptr;
-        }
-
-        if (m_GlfwInitialized)
-        {
-            glfwTerminate();
-            m_GlfwInitialized = false;
-        }
-
+        m_Window = nullptr;
         m_Running = false;
-    }
-
-    bool EditorApp::Impl::CreateUiTarget()
-    {
-        nvrhi::TextureDesc desc;
-        desc.width = m_Options.Width;
-        desc.height = m_Options.Height;
-        desc.format = nvrhi::Format::RGBA8_UNORM;
-        desc.isRenderTarget = true;
-        desc.isShaderResource = true;
-        desc.initialState = nvrhi::ResourceStates::RenderTarget;
-        desc.keepInitialState = true;
-        desc.debugName = "EditorUiTarget";
-
-        m_UiTexture = m_Graphics.GetDevice()->createTexture(desc);
-        if (!m_UiTexture)
-            return false;
-
-        m_UiFramebuffer = m_Graphics.GetDevice()->createFramebuffer(
-            nvrhi::FramebufferDesc().addColorAttachment(m_UiTexture));
-        return m_UiFramebuffer != nullptr;
-    }
-
-    nvrhi::IFramebuffer* EditorApp::Impl::GetUiFramebuffer()
-    {
-        if (m_Options.Headless)
-            return m_UiFramebuffer;
-
-        return m_Graphics.GetSwapchainFramebuffer();
-    }
-
-    nvrhi::ITexture* EditorApp::Impl::GetUiTexture()
-    {
-        if (m_Options.Headless)
-            return m_UiTexture;
-
-        return m_Graphics.GetContext().GetCurrentSwapchainTexture();
     }
 
     void EditorApp::Impl::UpdateCameraInput(float deltaTime)
@@ -778,9 +693,10 @@ namespace Vela
         m_ViewportPosition = ImGui::GetCursorScreenPos();
         m_ViewportSize = ImVec2(std::max(available.x, 1.0f), std::max(available.y, 1.0f));
 
-        if (nvrhi::ITexture* display = m_Graphics.GetDisplayTexture())
+        const TextureHandle display = m_Graphics.GetDisplayTexture();
+        if (display)
         {
-            ImGui::Image(ImGuiRenderer::ToTextureID(display), m_ViewportSize);
+            ImGui::Image(static_cast<ImTextureID>(m_Graphics.GetUiTextureId(display)), m_ViewportSize);
             m_ViewportHovered = ImGui::IsItemHovered();
         }
         else
@@ -964,7 +880,9 @@ namespace Vela
         if (ImGui::BeginPopupModal("About Vela", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
         {
             ImGui::Text("%s %s", EngineName, EngineVersionString);
-            ImGui::TextDisabled("%s", m_Graphics.GetContext().GetDeviceName().c_str());
+            const GraphicsCapabilities& capabilities = m_Graphics.GetCapabilities();
+            ImGui::TextDisabled("%s: %s (%s)", ToString(capabilities.Backend), capabilities.DeviceName.c_str(),
+                capabilities.ApiVersion.c_str());
             ImGui::TextDisabled("Dear ImGui %s, ImGuizmo, Lua 5.4, Jolt Physics", ImGui::GetVersion());
             ImGui::Separator();
             ImGui::TextUnformatted("Everything the editor does is also a VelaCli command:");
@@ -1038,7 +956,7 @@ namespace Vela
         else
             m_Graphics.RenderScene(scene, m_Camera.GetRenderView());
 
-        m_Ui.BeginFrame();
+        m_Graphics.BeginUiFrame();
 
         DrawMenuBar();
         DrawToolbar();
@@ -1048,66 +966,28 @@ namespace Vela
         DrawConsole();
         DrawModals();
 
-        m_Ui.EndFrame();
+        m_Graphics.EndUiFrame();
 
-        nvrhi::ITexture* uiTexture = GetUiTexture();
-        nvrhi::IFramebuffer* uiFramebuffer = GetUiFramebuffer();
-        if (uiTexture && uiFramebuffer)
-        {
-            if (m_Options.Headless)
-                m_Graphics.GetCommandList()->clearTextureFloat(uiTexture, nvrhi::AllSubresources,
-                    nvrhi::Color(0.055f, 0.06f, 0.075f, 1.0f));
-            else
-                m_Graphics.ClearSwapchain(Vector4(0.055f, 0.06f, 0.075f, 1.0f));
-
-            m_Ui.Render(m_Graphics.GetCommandList(), uiFramebuffer);
-
-            const bool captureThisFrame = !m_Options.ScreenshotPath.empty() &&
-                (m_Options.Frames == 0 || m_FrameIndex + 1 >= m_Options.Frames);
-            if (captureThisFrame && !m_Options.Headless)
-            {
-                // The swapchain is not readable after present, so copy it inside the frame.
-                if (!m_CaptureTexture)
-                {
-                    const nvrhi::TextureDesc desc = uiTexture->getDesc();
-                    m_CaptureTexture = m_Graphics.CreateRenderTexture(desc.width, desc.height, desc.format,
-                        false, "EditorCapture");
-                    if (m_CaptureTexture)
-                        m_Ui.ClearTextureCache();
-                }
-
-                if (m_CaptureTexture)
-                {
-                    nvrhi::ICommandList* commandList = m_Graphics.GetCommandList();
-                    commandList->setTextureState(m_CaptureTexture, nvrhi::AllSubresources,
-                        nvrhi::ResourceStates::CopyDest);
-                    commandList->copyTexture(m_CaptureTexture, nvrhi::TextureSlice(), uiTexture, nvrhi::TextureSlice());
-                }
-            }
-            else if (captureThisFrame)
-            {
-                m_CaptureTexture = m_UiTexture;
-            }
-        }
+        const bool captureThisFrame = !m_Options.ScreenshotPath.empty() &&
+            (m_Options.Frames == 0 || m_FrameIndex + 1 >= m_Options.Frames);
+        m_Graphics.RenderUi(captureThisFrame);
 
         m_Graphics.EndFrame();
         ++m_FrameIndex;
     }
 
+
     bool EditorApp::Impl::SaveScreenshot(const std::filesystem::path& path)
     {
-        if (!m_CaptureTexture)
+        const TextureHandle capture = m_Graphics.GetUiCaptureTexture();
+        if (!capture)
         {
             VELA_CORE_ERROR("No frame was captured for the screenshot");
             return false;
         }
 
         m_Graphics.WaitIdle();
-        const bool saved = m_Graphics.SaveTextureToPNG(m_CaptureTexture, path);
-        if (m_Options.Headless)
-            m_CaptureTexture = nullptr;
-
-        return saved;
+        return m_Graphics.SaveTextureToPNG(capture, path);
     }
 
     EditorApp::EditorApp(EditorOptions options)
@@ -1153,7 +1033,7 @@ namespace Vela
                     m_Impl->m_FramebufferWidth = width;
                     m_Impl->m_FramebufferHeight = height;
                     m_Impl->m_Graphics.OnWindowResize(static_cast<uint32_t>(width), static_cast<uint32_t>(height));
-                    m_Impl->m_Ui.ClearTextureCache();
+                    m_Impl->m_Graphics.InvalidateUiTextureCache();
                 }
             }
 

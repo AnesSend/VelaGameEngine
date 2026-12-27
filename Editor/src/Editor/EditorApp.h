@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Vela/Core/Base.h"
+#include "Vela/Renderer/GraphicsTypes.h"
 
 #include <filesystem>
 #include <string>
@@ -27,6 +28,8 @@ namespace Vela
         std::filesystem::path ExportPath;
         bool VSync = true;
         bool EnableValidation = false;
+        // Graphics API to render with; Auto prefers Vulkan and falls back to OpenGL.
+        BackendKind Backend = BackendKind::Auto;
     };
 
     // The Vela editor: a GLFW window, the engine renderer and an ImGui front end

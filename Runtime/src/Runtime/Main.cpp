@@ -29,6 +29,7 @@ namespace
         uint32_t Width = 1280;
         uint32_t Height = 720;
         bool Headless = false;
+        Vela::BackendKind Backend = Vela::BackendKind::Auto;
         bool WidthGiven = false;
         bool HeightGiven = false;
         bool ShowHelp = false;
@@ -43,6 +44,7 @@ namespace
         std::printf("  --frames <count>      Run a fixed number of frames and exit\n");
         std::printf("  --time-step <sec>     Simulated seconds per frame (default 1/60)\n");
         std::printf("  --headless            Render offscreen, no window\n");
+        std::printf("  --backend <name>      vulkan, opengl or auto (default: auto)\n");
         std::printf("  --screenshot <path>   Write the final frame to a PNG\n");
         std::printf("  --width <pixels>      Window and render width (default 1280)\n");
         std::printf("  --height <pixels>     Window and render height (default 720)\n");
@@ -66,6 +68,14 @@ namespace
                 options.ShowVersion = true;
             else if (std::strcmp(argument, "--headless") == 0)
                 options.Headless = true;
+            else if (std::strcmp(argument, "--backend") == 0 && hasValue)
+            {
+                const char* name = argv[++index];
+                if (std::strcmp(name, "vulkan") == 0)
+                    options.Backend = Vela::BackendKind::Vulkan;
+                else if (std::strcmp(name, "opengl") == 0 || std::strcmp(name, "gl") == 0)
+                    options.Backend = Vela::BackendKind::OpenGL;
+            }
             else if (std::strcmp(argument, "--frames") == 0 && hasValue)
                 options.Frames = static_cast<uint32_t>(std::strtoul(argv[++index], nullptr, 10));
             else if (std::strcmp(argument, "--time-step") == 0 && hasValue)
@@ -212,54 +222,39 @@ int main(int argc, char** argv)
     }
 
     // A window is optional: without a display the player still runs the
-    // simulation, which keeps automated gameplay runs usable in CI.
+    // simulation, which keeps automated gameplay runs usable in CI. The renderer
+    // creates the window because Vulkan and OpenGL need different hints.
     bool windowed = false;
-    GLFWwindow* window = nullptr;
-    if (!options.Headless)
-    {
-        if (glfwInit() == GLFW_TRUE)
-        {
-            glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
-            const char* title = gameConfig.Name.empty() ? Vela::EngineName : gameConfig.Name.c_str();
-            window = glfwCreateWindow(static_cast<int>(options.Width), static_cast<int>(options.Height),
-                title, nullptr, nullptr);
-            if (window == nullptr)
-            {
-                glfwTerminate();
-                VELA_WARN("Could not create a window, falling back to headless rendering");
-            }
-            else
-            {
-                windowed = true;
-            }
-        }
-        else
-        {
-            VELA_WARN("GLFW could not start, falling back to headless rendering");
-        }
-    }
 
     Vela::PlaySession session(scene);
     if (!session.Start())
     {
         std::fprintf(stderr, "error: failed to start the play session\n");
-        if (window != nullptr)
-        {
-            glfwDestroyWindow(window);
-            glfwTerminate();
-        }
         Vela::Log::Shutdown();
         return 1;
     }
 
     Vela::Renderer renderer;
     Vela::RendererSpec spec;
-    spec.Window = window;
-    spec.Headless = !windowed;
+    spec.Backend = options.Backend;
+    spec.Title = gameConfig.Name.empty() ? Vela::EngineName : gameConfig.Name;
+    spec.Headless = options.Headless;
     spec.Width = options.Width;
     spec.Height = options.Height;
 
-    const bool rendering = scene.GetPrimaryCamera().IsValid() && renderer.Init(spec);
+    bool rendering = scene.GetPrimaryCamera().IsValid() && renderer.Init(spec);
+    if (rendering)
+    {
+        windowed = renderer.GetWindow() != nullptr;
+    }
+    else if (!options.Headless)
+    {
+        VELA_WARN("Could not open a window or a graphics device, falling back to headless rendering");
+        spec.Headless = true;
+        rendering = scene.GetPrimaryCamera().IsValid() && renderer.Init(spec);
+    }
+
+    GLFWwindow* window = renderer.GetWindow();
     if (!rendering)
         VELA_WARN("Rendering is disabled for this run (no primary camera or no GPU)");
 
@@ -296,9 +291,10 @@ int main(int argc, char** argv)
         {
             std::fprintf(stderr, "error: cannot take a screenshot without rendering\n");
         }
-        else if (nvrhi::ITexture* display = renderer.GetDisplayTexture())
+        else
         {
-            savedScreenshot = renderer.SaveTextureToPNG(display, output);
+            const Vela::TextureHandle display = renderer.GetDisplayTexture();
+            savedScreenshot = display && renderer.SaveTextureToPNG(display, output);
         }
 
         if (!savedScreenshot && rendering)
@@ -326,15 +322,10 @@ int main(int argc, char** argv)
     std::printf("  \"screenshot\": \"%s\"\n", savedScreenshot ? options.ScreenshotPath.c_str() : "");
     std::printf("}\n");
 
-    if (rendering)
+    if (rendering || renderer.HasBackend())
         renderer.Shutdown();
 
     session.Stop();
-
-    if (window != nullptr)
-        glfwDestroyWindow(window);
-    if (windowed || window != nullptr)
-        glfwTerminate();
 
     Vela::Log::Shutdown();
 
