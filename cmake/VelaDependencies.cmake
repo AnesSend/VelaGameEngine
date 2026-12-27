@@ -65,7 +65,14 @@ list(REMOVE_ITEM VELA_LUA_SOURCES
     "${VELA_THIRDPARTY_DIR}/lua/onelua.c")
 add_library(vela_lua STATIC ${VELA_LUA_SOURCES})
 target_include_directories(vela_lua PUBLIC "${VELA_THIRDPARTY_DIR}/lua")
-target_compile_definitions(vela_lua PUBLIC LUA_USE_POSIX)
+# Lua only needs to know which platform layer to compile: POSIX on Linux and
+# macOS, the Win32 layer on Windows. Defining the wrong one breaks <unistd.h>
+# and <sys/wait.h> includes on MSVC.
+if(WIN32)
+    target_compile_definitions(vela_lua PUBLIC LUA_USE_WINDOWS)
+else()
+    target_compile_definitions(vela_lua PUBLIC LUA_USE_POSIX)
+endif()
 if(NOT MSVC)
     target_compile_options(vela_lua PRIVATE -w)
 endif()
