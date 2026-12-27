@@ -147,7 +147,16 @@ jobs:
           New-Item -ItemType Directory -Force -Path $package | Out-Null
           Copy-Item VelaEditor.exe $package
           Copy-Item -Recurse ../Assets $package/Assets
-          Copy-Item "$env:VULKAN_SDK\Bin\vulkan-1.dll" $package
+          # The loader lives in different places across SDK versions; System32 holds the
+          # copy the SDK's runtime component installs.
+          $loader = Get-ChildItem -Path $env:VULKAN_SDK -Recurse -Filter 'vulkan-1.dll' -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -notmatch 'arm64' } | Select-Object -First 1
+          if (-not $loader) {
+            $loader = Get-Item (Join-Path $env:SystemRoot 'System32/vulkan-1.dll') -ErrorAction SilentlyContinue
+          }
+          if (-not $loader) { throw 'no vulkan-1.dll in the Vulkan SDK or System32' }
+          Write-Host "vulkan loader: $($loader.FullName)"
+          Copy-Item $loader.FullName $package
           foreach ($name in @('vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll')) {
             $source = Join-Path $env:SystemRoot "System32/$name"
             if (Test-Path $source) { Copy-Item $source $package }
