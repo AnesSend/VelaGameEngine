@@ -12,6 +12,8 @@ function(vela_apply_common_settings target)
             /wd4251
             /wd4275
         )
+        # getenv and friends are portable C++ but deprecated by the MSVC CRT.
+        target_compile_definitions(${target} PRIVATE _CRT_SECURE_NO_WARNINGS)
         if(VELA_WARNINGS_AS_ERRORS)
             target_compile_options(${target} PRIVATE /WX)
         endif()

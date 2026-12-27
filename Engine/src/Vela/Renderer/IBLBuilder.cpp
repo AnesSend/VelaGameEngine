@@ -28,8 +28,7 @@ namespace Vela
         }
 
         nvrhi::GraphicsPipelineHandle CreateFullscreenPipeline(nvrhi::IDevice* device, ShaderLibrary& shaders,
-            const char* fragmentShader, nvrhi::IBindingLayout* bindingLayout, nvrhi::IFramebuffer* framebuffer,
-            nvrhi::Format colorFormat)
+            const char* fragmentShader, nvrhi::IBindingLayout* bindingLayout, nvrhi::Format colorFormat)
         {
             nvrhi::GraphicsPipelineDesc desc;
             desc.VS = shaders.Get("Fullscreen", nvrhi::ShaderType::Vertex);
@@ -197,24 +196,16 @@ namespace Vela
             nvrhi::BindingSetItem::Sampler(1, m_Sampler),
         };
 
-        nvrhi::FramebufferDesc probeFramebufferDesc;
-        probeFramebufferDesc.addColorAttachment(result.Environment, nvrhi::TextureSubresourceSet(0, 1, 0, 1));
-        nvrhi::FramebufferHandle probeFramebuffer = m_Device->createFramebuffer(probeFramebufferDesc);
-
         if (!m_EquirectPipeline)
         {
             m_EquirectPipeline = CreateFullscreenPipeline(m_Device, *m_Shaders, "EquirectToCube", m_TextureLayout,
-                probeFramebuffer, nvrhi::Format::RGBA16_FLOAT);
+                nvrhi::Format::RGBA16_FLOAT);
             m_IrradiancePipeline = CreateFullscreenPipeline(m_Device, *m_Shaders, "Irradiance", m_CubeLayout,
-                probeFramebuffer, nvrhi::Format::RGBA16_FLOAT);
+                nvrhi::Format::RGBA16_FLOAT);
             m_PrefilterPipeline = CreateFullscreenPipeline(m_Device, *m_Shaders, "Prefilter", m_CubeLayout,
-                probeFramebuffer, nvrhi::Format::RGBA16_FLOAT);
-
-            nvrhi::FramebufferDesc lutFramebufferDesc;
-            lutFramebufferDesc.addColorAttachment(result.BRDFLut);
-            nvrhi::FramebufferHandle lutFramebuffer = m_Device->createFramebuffer(lutFramebufferDesc);
+                nvrhi::Format::RGBA16_FLOAT);
             m_BRDFPipeline = CreateFullscreenPipeline(m_Device, *m_Shaders, "BRDFLut", m_PushOnlyLayout,
-                lutFramebuffer, nvrhi::Format::RGBA16_FLOAT);
+                nvrhi::Format::RGBA16_FLOAT);
         }
 
         if (!m_EquirectPipeline || !m_IrradiancePipeline || !m_PrefilterPipeline || !m_BRDFPipeline)
