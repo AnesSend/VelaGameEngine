@@ -38,6 +38,7 @@ jobs:
           ./VelaCli --version
           ./VelaCli --command "scene new CI"
           ./VelaCli --command "entity list"
+          ./VelaCli --scene Scenes/EngineShowcase.velascene --command "scene pick 0,4,8 0,-1,-0.6"
 
       - name: Play the showcase scene
         run: |
@@ -45,6 +46,27 @@ jobs:
           ./VelaCli --scene Scenes/EngineShowcase.velascene --command "simulate 3"
           ./VelaPlayer Scenes/EngineShowcase.velascene --headless --frames 90 \
             --screenshot TestOutput/ci-showcase.png
+
+      - name: Export the showcase and play the package
+        run: |
+          cd build/bin
+          ./VelaCli --scene Scenes/EngineShowcase.velascene --command "export output=$RUNNER_TEMP/Showcase"
+          test -f "$RUNNER_TEMP/Showcase/game.velaconfig"
+          test -x "$RUNNER_TEMP/Showcase/VelaPlayer"
+          cd "$RUNNER_TEMP/Showcase"
+          ./VelaPlayer --headless --frames 90 --screenshot shot.png > run.json
+          cat run.json
+          python3 - <<'PY'
+          import json, pathlib, sys
+          text = pathlib.Path("run.json").read_text()
+          summary = json.loads(text[text.index("{"): text.rindex("}") + 1])
+          assert summary["config"], "the runtime did not pick up game.velaconfig"
+          assert summary["rendered"], "the exported game did not render"
+          assert summary["failedScripts"] == 0, summary
+          assert summary["entities"] > 0, summary
+          assert pathlib.Path(summary["screenshot"]).stat().st_size > 10_000, "screenshot looks empty"
+          print("export ok:", summary["entities"], "entities")
+          PY
 
       - name: Render the editor headless
         run: |

@@ -42,6 +42,14 @@ cd build/bin && ./VelaTests            # whole suite
 cd build/bin && ./VelaTests --filter Renderer --verbose
 ```
 
+Package the showcase and run the result, which is how a shipping build is verified:
+
+```bash
+cd build/bin
+./VelaCli --scene Scenes/EngineShowcase.velascene --command "export output=/tmp/Showcase"
+cd /tmp/Showcase && ./VelaPlayer --headless --frames 60 --screenshot shot.png
+```
+
 - The suite runs headless on lavapipe; no GPU or display is required.
 - Shaders rebuild as part of the build (`vela_add_shader_target`); a shader edit only needs `cmake --build build`.
 - Tests must pass before anything is committed. Do not commit with a red suite.
@@ -111,8 +119,12 @@ cd build/bin
 ```
 
 Flags: `--scene`, `--select <name>`, `--play`, `--frames`, `--screenshot`, `--width`, `--height`,
-`--headless`, `--no-vsync`, `--validation`, `--assets`. `--frames` also works with a window, so
-interactive runs can be scripted.
+`--headless`, `--no-vsync`, `--validation`, `--assets`, `--export <dir>`. `--frames` also works with a
+window, so interactive runs can be scripted.
+
+`--export <dir>` needs no window at all: it loads the scene through `EditorState`, writes the package
+with the same `ExportGame` the File menu calls and exits non-zero on failure, so shipping is scriptable
+from the editor binary as well as from `VelaCli`.
 
 Look at the PNG. A correct frame has a menu bar, the toolbar with `Play`, the three panels and a lit
 viewport; a black or empty image means the backend regressed, not that "the test passed".
@@ -160,6 +172,30 @@ graphical session. See `.agents/skills/vela-cli/SKILL.md` for the command refere
   scripts stay re-runnable.
 - `physics`, `script` and `simulate` enter play mode (scripts run, physics steps). `scene new` and
   `scene open` leave it, so each scene gets a fresh session.
+- `export` is the shipping path (see below); it reads the scene from disk, so `scene save` comes first.
+
+## Exporting a game
+
+`Vela::GameExporter` (`Engine/src/Vela/Game/GameExporter`) cooks a saved scene into a folder that runs
+on its own: `VelaPlayer`, the assets the scene reaches, the engine shader bytecode and a
+`game.velaconfig` the runtime reads when it starts without arguments. `VelaCli export` and
+`EditorState::ExportGame` (File > Export Game, `Ctrl+E`) are thin wrappers over it.
+
+- **The dependency walk is generic on purpose.** Asset references are discovered by walking every
+  quoted string in the scene, prefab, material and Lua files and keeping the ones that exist under the
+  asset root, so a new asset type needs no exporter change. glTF sidecars are read from the model's
+  `uri` fields because those paths never pass through the asset system.
+- **Shaders always ship.** `ShaderLibrary` loads `Shaders/*.spv` through the asset root at runtime, so
+  every export carries the whole bytecode folder even though no scene names it.
+- **Re-exporting clears the asset tree.** A stale file from a previous build must never end up in a
+  package, so `<out>/Assets` is removed before it is written.
+- **The scene must live under the asset root.** The config stores a logical path and the runtime
+  resolves it against `<out>/Assets`, so a scene outside the root is refused instead of producing a
+  package that cannot start.
+- **The editor never ships.** `VelaPlayer` links only the engine library; nothing in the export path
+  copies editor state or code. Do not add an editor dependency to `Vela` to make packaging easier.
+- **A package is one executable plus one asset folder.** Only `VelaPlayer` is copied; a Windows target
+  still needs the MSVC runtime and a Vulkan loader, and every target needs a Vulkan 1.2+ driver.
 
 ## Simulation invariants (learned the hard way)
 
@@ -205,6 +241,11 @@ pass that writes `FrameConstants`, raise `maxVersions` or add a slot, never remo
   `EditorCamera`. `EditorApp.HeadlessRunRendersTheUiToPng` boots the real editor headless, renders
   three frames of the showcase scene with a selection and asserts a non-trivial PNG came out. Panels,
   gizmos and the ImGui backend are covered by that test plus the screenshots above.
+- `Export.*` covers the cook: the dependency walk (what the showcase reaches, what it must not carry,
+  material/script recursion), the written folder (config, assets, runtime, packaged scene reloads) and
+  the error paths. `GameConfig.*` pins the manifest format the runtime and the exporter share.
+- `Picking.*` covers `Vela::Picking::RaycastScene` (hit, miss, nearest, world transform, hidden meshes)
+  and `EditorState::PickEntity`, which is what a viewport click runs.
 - Rendered images are written to `build/bin/TestOutput/*.png` for inspection.
 
 ## Workflow

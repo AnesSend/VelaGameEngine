@@ -86,6 +86,7 @@ namespace Vela::Cli
         CommandResult ExecutePhysics(const Arguments& arguments);
         CommandResult ExecuteScriptCommand(const Arguments& arguments);
         CommandResult ExecuteSimulate(const Arguments& arguments);
+        CommandResult ExecuteExport(const Arguments& arguments);
 
         CommandResult ExecutePhysicsInfo();
         CommandResult ExecutePhysicsRaycast(const Arguments& arguments);
@@ -103,6 +104,7 @@ namespace Vela::Cli
         CommandResult ExecuteSceneInfo();
         CommandResult ExecuteSceneValidate();
         CommandResult ExecuteSceneEnvironment(const Arguments& arguments);
+        CommandResult ExecuteScenePick(const Arguments& arguments);
 
         CommandResult ExecuteEntityCreate(const Arguments& arguments);
         CommandResult ExecuteEntityList();

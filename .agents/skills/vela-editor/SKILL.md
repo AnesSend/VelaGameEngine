@@ -36,6 +36,7 @@ cd build/bin
     --select Mover --frames 5 --screenshot ui.png
 ./VelaEditor --headless --scene Scenes/EngineShowcase.velascene \
     --play --frames 60 --screenshot play.png
+./VelaEditor --scene Scenes/EngineShowcase.velascene --export Exports/Showcase   # no window needed
 ```
 
 A good frame has the menu bar, the toolbar, the hierarchy (12 entities), the inspector with the

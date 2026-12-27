@@ -3,6 +3,7 @@
 #include "Vela/Core/FileSystem.h"
 #include "Vela/Core/Log.h"
 #include "Vela/Core/Version.h"
+#include "Vela/Editor/EditorState.h"
 
 #include <cstdio>
 #include <cstring>
@@ -26,6 +27,7 @@ namespace
         std::printf("  --headless            Render the editor UI offscreen (no window, needs no display)\n");
         std::printf("  --select <name>       Select and frame the named entity on startup\n");
         std::printf("  --play                Enter play mode on startup\n");
+        std::printf("  --export <dir>        Export the scene to a runnable folder and exit\n");
         std::printf("  --help                Print this help\n\n");
         std::printf("Everything the editor can do is also a VelaCli command, so the same scene can be\n");
         std::printf("authored, played and verified without a display.\n");
@@ -81,6 +83,8 @@ int main(int argc, char** argv)
             options.SelectEntity = argv[++index];
         else if (std::strcmp(argument, "--play") == 0)
             options.PlayOnStart = true;
+        else if (std::strcmp(argument, "--export") == 0 && hasValue)
+            options.ExportPath = argv[++index];
         else
         {
             std::fprintf(stderr, "error: unknown option '%s'\n", argument);
@@ -109,6 +113,23 @@ int main(int argc, char** argv)
     }
 
     int exitCode = 0;
+    if (!options.ExportPath.empty())
+    {
+        // Exporting needs no window: the editor model loads the scene and the
+        // exporter writes the package, which is the same path the menu item takes.
+        Vela::EditorState editor;
+        if (options.ScenePath.empty() || !editor.OpenScene(options.ScenePath))
+        {
+            std::fprintf(stderr, "error: --export needs a scene that loads\n");
+            Vela::Log::Shutdown();
+            return 1;
+        }
+
+        exitCode = editor.ExportGame(options.ExportPath) ? 0 : 1;
+        for (const Vela::EditorState::ConsoleEntry& entry : editor.GetConsole())
+            std::fprintf(entry.IsError ? stderr : stdout, "%s\n", entry.Text.c_str());
+    }
+    else
     {
         Vela::EditorApp app(std::move(options));
         exitCode = app.Run();

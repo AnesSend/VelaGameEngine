@@ -90,6 +90,7 @@ namespace Vela
         void DrawProperty(Entity entity, const std::string& type, const std::string& property);
         void UpdateCameraInput(float deltaTime);
         void FocusSelection();
+        void ExportGame();
 
         bool SaveScreenshot(const std::filesystem::path& path);
         bool CreateUiTarget();
@@ -302,6 +303,13 @@ namespace Vela
         m_Camera.Focus(m_Editor.GetScene().GetWorldTranslation(selected), 1.5f);
     }
 
+    void EditorApp::Impl::ExportGame()
+    {
+        // Exports land next to wherever the editor was started, which keeps the
+        // asset root untouched and the result easy to find.
+        m_Editor.ExportGame(std::filesystem::path("Exports") / m_Editor.GetScene().GetName());
+    }
+
     void EditorApp::Impl::DrawMenuBar()
     {
         if (!ImGui::BeginMainMenuBar())
@@ -331,6 +339,9 @@ namespace Vela
                     m_Editor.GetScene().GetName().c_str());
                 m_ShowSaveAs = true;
             }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Export Game", "Ctrl+E", false, !m_Editor.GetScenePath().empty()))
+                ExportGame();
             ImGui::Separator();
             if (ImGui::MenuItem("Exit"))
                 m_Running = false;
@@ -816,6 +827,19 @@ namespace Vela
             }
         }
 
+        // Click to select. The gizmo is asked first so dragging a handle never
+        // changes the selection underneath it.
+        if (!m_Editor.IsPlaying() && m_ViewportHovered && !m_GizmoDragging && !ImGuizmo::IsOver() &&
+            ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+        {
+            const ImVec2 mouse = ImGui::GetIO().MousePos;
+            m_Camera.SetViewportSize(static_cast<uint32_t>(m_ViewportSize.x),
+                static_cast<uint32_t>(m_ViewportSize.y));
+            const Ray ray = m_Camera.GetCamera().ScreenPointToRay(
+                Vector2(mouse.x - m_ViewportPosition.x, mouse.y - m_ViewportPosition.y));
+            m_Editor.PickEntity(ray);
+        }
+
         // Overlay text.
         const ImVec2 textPosition = ImVec2(m_ViewportPosition.x + 10.0f, m_ViewportPosition.y + 8.0f);
         const RendererStats& stats = m_Graphics.GetStats();
@@ -969,6 +993,8 @@ namespace Vela
                 m_Editor.Redo();
             if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_N))
                 m_Editor.NewScene("Untitled");
+            if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_E))
+                ExportGame();
         }
         if (ImGui::IsKeyPressed(ImGuiKey_Delete) && m_Editor.GetSelected().IsValid() && !io.WantTextInput)
             m_Editor.DeleteSelected();

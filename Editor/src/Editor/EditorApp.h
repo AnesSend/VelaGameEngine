@@ -22,6 +22,9 @@ namespace Vela
         std::string SelectEntity;
         // Enter play mode right after loading, useful for gameplay screenshots.
         bool PlayOnStart = false;
+        // Cooks the loaded scene into this folder and exits, so an agent can ship a
+        // game through the editor binary without a display.
+        std::filesystem::path ExportPath;
         bool VSync = true;
         bool EnableValidation = false;
     };

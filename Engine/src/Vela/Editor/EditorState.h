@@ -64,6 +64,10 @@ namespace Vela
         bool AddComponent(std::string_view type);
         bool RemoveComponent(std::string_view type);
 
+        // Selects the nearest mesh under the ray. Returns the invalid entity when
+        // the ray hits nothing, which the editor treats as "clear the selection".
+        Entity PickEntity(const Ray& ray);
+
         bool HasComponent(std::string_view type) const;
         bool GetProperty(std::string_view type, std::string_view property, PropertyValue& outValue) const;
         bool SetProperty(std::string_view type, std::string_view property, const PropertyValue& value);
@@ -76,6 +80,8 @@ namespace Vela
         bool SaveScene();
         bool SaveSceneAs(const std::filesystem::path& path);
         const std::string& GetScenePath() const { return m_Commands.GetScenePath(); }
+        // Cooks the saved scene into a runnable folder; the console reports the result.
+        bool ExportGame(const std::filesystem::path& outputDirectory);
         bool IsDirty() const { return m_Commands.IsDirty(); }
 
         // Undo and redo keep whole scene snapshots. Snapshots are small for the

@@ -31,6 +31,7 @@ Exit code is 0 on success, 1 when a command fails. Failed commands print `error:
 
 ```
 scene new [name] | open <path> | save [path] | info | validate | env <key> <value>
+scene pick <x,y,z> <dx,dy,dz>
 entity create <name> [position=x,y,z] [parent=<entity>] | list | info | rename | parent | destroy
 component add|set|remove|list <entity> <Type> [key=value ...]
 prefab instantiate <path> [position=x,y,z] | save <entity> <path>
@@ -38,11 +39,14 @@ render screenshot <path.png> [width=] [height=]
 physics info | raycast <x,y,z> <dx,dy,dz> <max> | gravity [x,y,z] | step [count]
 script list | start <entity> | stop <entity> | run <path>
 simulate <seconds>
+export [output=<dir>] [name=<name>] [width=<px>] [height=<px>]
 ```
 
 - `<entity>` is a name or a UUID.
-- `scene info`, `entity list`, `entity info`, `component list` and `scene validate` print JSON, so
-  results can be parsed instead of scraped.
+- `scene info`, `entity list`, `entity info`, `component list`, `scene pick` and `scene validate` print
+  JSON, so results can be parsed instead of scraped.
+- `scene pick` answers with the nearest mesh under a ray (`hit`, `entity`, `uuid`, `distance`,
+  `position`), which is the same selection a viewport click makes. It needs no physics body.
 - Scene and prefab paths resolve against the asset root (`Assets/`); screenshot paths are plain
   filesystem paths.
 - `physics`, `script` and `simulate` enter **play mode**: scripts run and physics steps until
@@ -50,6 +54,9 @@ simulate <seconds>
   (1/60 s) and answers with tick, body, script and failure counts.
 - The staged asset root is `build/bin/Assets`, which the build refreshes from `Assets/`. Pass
   `--assets ../Assets` when a command writes files (prefabs, scenes) that belong in the repository.
+- `export` packages the **saved** scene: it copies `VelaPlayer`, every asset the scene reaches and a
+  `game.velaconfig` into the output folder (default `Exports/<scene name>`). The scene has to be on
+  disk first, so run `scene save` before `export`. See the `vela-export` skill for the details.
 
 ## Typical loop
 

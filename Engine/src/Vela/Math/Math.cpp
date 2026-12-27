@@ -25,6 +25,59 @@ namespace Vela
         return result;
     }
 
+    Bounds Bounds::Transformed(const Matrix4& transform) const
+    {
+        Bounds result;
+        for (int index = 0; index < 8; ++index)
+        {
+            const Vector3 corner(
+                (index & 1) ? Max.x : Min.x,
+                (index & 2) ? Max.y : Min.y,
+                (index & 4) ? Max.z : Min.z);
+            result.Expand(Vector3(transform * Vector4(corner, 1.0f)));
+        }
+        return result;
+    }
+
+    bool Bounds::Intersects(const Ray& ray, float& outDistance) const
+    {
+        if (!IsValid())
+            return false;
+
+        float entry = 0.0f;
+        float exit = std::numeric_limits<float>::max();
+
+        for (int axis = 0; axis < 3; ++axis)
+        {
+            const float origin = ray.Origin[axis];
+            const float direction = ray.Direction[axis];
+            const float minimum = Min[axis];
+            const float maximum = Max[axis];
+
+            if (std::abs(direction) < Epsilon)
+            {
+                // Parallel to the slab: the ray only passes if it starts inside it.
+                if (origin < minimum || origin > maximum)
+                    return false;
+                continue;
+            }
+
+            const float inverse = 1.0f / direction;
+            float near = (minimum - origin) * inverse;
+            float far = (maximum - origin) * inverse;
+            if (near > far)
+                std::swap(near, far);
+
+            entry = std::max(entry, near);
+            exit = std::min(exit, far);
+            if (entry > exit)
+                return false;
+        }
+
+        outDistance = entry;
+        return true;
+    }
+
     bool Math::DecomposeTransform(const Matrix4& matrix, Vector3& translation, Quaternion& rotation, Vector3& scale)
     {
         translation = Vector3(matrix[3]);

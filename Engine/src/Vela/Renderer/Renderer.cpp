@@ -94,20 +94,6 @@ namespace Vela
             }
         };
 
-        Bounds TransformBounds(const Bounds& local, const Matrix4& transform)
-        {
-            Bounds world;
-            for (int i = 0; i < 8; ++i)
-            {
-                const Vector3 corner(
-                    (i & 1) ? local.Max.x : local.Min.x,
-                    (i & 2) ? local.Max.y : local.Min.y,
-                    (i & 4) ? local.Max.z : local.Min.z);
-                world.Expand(Vector3(transform * Vector4(corner, 1.0f)));
-            }
-            return world;
-        }
-
         struct CascadeMatrices
         {
             Matrix4 Matrices[ShadowCascadeCount]{};
@@ -1254,7 +1240,7 @@ namespace Vela
                 return;
 
             const Matrix4 model = scene.GetWorldTransform(entity);
-            const Bounds worldBounds = TransformBounds(mesh->LocalBounds, model);
+            const Bounds worldBounds = mesh->LocalBounds.Transformed(model);
             if (!frustum.Intersects(worldBounds))
             {
                 m_Stats.CulledObjects++;
