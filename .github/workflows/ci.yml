@@ -241,29 +241,59 @@ jobs:
           $icd = Get-ChildItem -Path $mesa -Recurse -Filter 'lvp_icd*.json' | Select-Object -First 1
           if (-not $icd) { throw 'the Mesa archive has no lavapipe ICD' }
           Write-Host "lavapipe: $($icd.FullName)"
+          Get-Content $icd.FullName
+
+          # Register the driver the way the loader finds ICDs on Windows, on top of the
+          # environment variables, so an older loader that ignores them still works.
+          $key = 'HKLM:\SOFTWARE\Khronos\Vulkan\Drivers'
+          New-Item -Path $key -Force | Out-Null
+          New-ItemProperty -Path $key -Name $icd.FullName -Value 0 -PropertyType DWord -Force | Out-Null
+
+          "VELA_LAVAPIPE_ICD=$($icd.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "VK_DRIVER_FILES=$($icd.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "VK_ICD_FILENAMES=$($icd.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           $icd.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
 
       - name: Smoke test the packaged editor
         shell: pwsh
-        working-directory: ${{ runner.temp }}/VelaEditor
         run: |
+          # Run a copy so the artifact keeps exactly what a user downloads. The driver
+          # sits next to the executable, which also covers loaders that resolve the ICD
+          # library relative to the application folder.
+          $smoke = Join-Path $env:RUNNER_TEMP 'SmokeTest'
+          Copy-Item -Recurse (Join-Path $env:RUNNER_TEMP 'VelaEditor') $smoke
+          $icd = Get-Item $env:VELA_LAVAPIPE_ICD
+          Copy-Item $icd.FullName $smoke
+          Copy-Item (Join-Path $icd.Directory.FullName 'vulkan_lvp.dll') $smoke
+          $env:VK_DRIVER_FILES = Join-Path $smoke $icd.Name
+          $env:VK_ICD_FILENAMES = Join-Path $smoke $icd.Name
+          $env:VK_LOADER_DEBUG = 'error,warn,driver'
+
           # Drop the SDK from PATH so vulkan-1.dll has to come from the package itself.
           $env:PATH = ($env:PATH -split ';' |
             Where-Object { $_ -and $_ -notlike "$env:VULKAN_SDK*" }) -join ';'
+          Write-Host "loader version: $((Get-Item (Join-Path $smoke 'vulkan-1.dll')).VersionInfo.FileVersion)"
 
+          Push-Location $smoke
           ./VelaEditor.exe --headless --scene Scenes/EngineShowcase.velascene --frames 5 --screenshot smoke-test.png 2>&1 |
             Tee-Object -FilePath editor.log
-          if ($LASTEXITCODE -ne 0) { throw "the editor exited with code $LASTEXITCODE" }
-          if (-not (Test-Path 'smoke-test.png')) { throw 'the editor rendered no screenshot' }
-          $size = (Get-Item 'smoke-test.png').Length
+          $exitCode = $LASTEXITCODE
+          Pop-Location
+          if ($exitCode -ne 0) { throw "the editor exited with code $exitCode" }
+
+          $render = Join-Path $smoke 'smoke-test.png'
+          if (-not (Test-Path $render)) { throw 'the editor rendered no screenshot' }
+          $size = (Get-Item $render).Length
           if ($size -lt 10000) { throw "the screenshot looks empty ($size bytes)" }
 
-          $log = Get-Content editor.log -Raw
+          $log = Get-Content (Join-Path $smoke 'editor.log') -Raw
           if ($log -notmatch "Loaded scene 'EngineShowcase'") { throw 'the editor did not open the sample scene' }
           if ($log -match '\[ERROR\]') { throw 'the editor logged an error, see editor.log' }
           Write-Host "editor smoke test ok: $size byte render of the sample scene"
+
+          # The proof of the run travels with the download, the driver does not.
+          Copy-Item $render (Join-Path $env:RUNNER_TEMP 'VelaEditor')
+          Copy-Item (Join-Path $smoke 'editor.log') (Join-Path $env:RUNNER_TEMP 'VelaEditor')
 
       - name: Upload the editor
         uses: actions/upload-artifact@v4
