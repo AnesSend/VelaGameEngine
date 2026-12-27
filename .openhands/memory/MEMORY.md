@@ -14,5 +14,13 @@
   code must check `HasComponent` first.
 - Authoring surface for agents: `Vela::Cli::CommandProcessor` (`Engine/src/Vela/Cli`) driven by
   `VelaCli`. Scene/prefab paths resolve against the asset root, screenshot paths do not.
-- Git: user.name openhands; repo has no remote configured. `TheCherno/AIGameEngine` is not
-  accessible with the provided token (404); token owner is `AnesSend`.
+- Git: remote `origin` = https://github.com/AnesSend/VelaGameEngine (private), branch `main`.
+  `TheCherno/AIGameEngine` is NOT accessible with this token (404) - do not push there.
+- CI (`.github/workflows/ci.yml`): ubuntu-24.04 builds, runs all tests and smoke-tests VelaCli;
+  windows-2022 only builds (no GPU, no software Vulkan ICD on GitHub Windows runners).
+  Linux needs `glslang-tools` (shader compile) and `mesa-common-dev` (imgui wants GL/gl.h).
+  Windows needs the Vulkan SDK via choco plus `VULKAN_SDK`/PATH exported from C:\VulkanSDK\*.
+  Third-party include dirs are SYSTEM so /WX and -Werror only judge our own code.
+- This dev container once lost `mesa-vulkan-drivers` (all renderer tests then fail with
+  "Failed to create Vulkan instance (-9)"). Fix: `sudo apt-get update && sudo apt-get install
+  mesa-vulkan-drivers` - the package index must be refreshed first.
