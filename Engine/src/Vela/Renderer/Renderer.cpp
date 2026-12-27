@@ -289,6 +289,14 @@ namespace Vela
         nvrhi::BufferHandle PrepassConstantBuffer;
         nvrhi::BufferHandle SSAOConstantBuffer;
 
+        // Volatile buffers hand out one version per command list, so the renderer
+        // has to bound how many frames are in flight before reusing a version.
+        // Three slots keep the CPU ahead without outrunning the GPU.
+        static constexpr uint32_t FramesInFlight = 3;
+        nvrhi::EventQueryHandle FrameQueries[FramesInFlight];
+        bool FrameQueryPending[FramesInFlight] = {};
+        uint32_t FrameQueryIndex = 0;
+
         nvrhi::BindingSetHandle FrameBindingSet;
         nvrhi::BindingSetHandle PrepassBindingSet;
         nvrhi::BindingSetHandle SSAOBindingSet;
@@ -443,6 +451,14 @@ namespace Vela
         if (!m_Context.BeginFrame())
             return false;
 
+        // Wait for the frame that owned this slot to finish so its volatile
+        // constant buffer versions can be handed out again.
+        if (m_Data && m_Data->FrameQueryPending[m_Data->FrameQueryIndex])
+        {
+            m_Context.GetNvrhiDevice()->waitEventQuery(m_Data->FrameQueries[m_Data->FrameQueryIndex]);
+            m_Data->FrameQueryPending[m_Data->FrameQueryIndex] = false;
+        }
+
         if (!m_CommandList)
             m_CommandList = m_Context.GetNvrhiDevice()->createCommandList();
 
@@ -462,7 +478,17 @@ namespace Vela
 
         m_CommandList->close();
         m_Context.PreparePresent();
-        m_Context.GetNvrhiDevice()->executeCommandList(m_CommandList, nvrhi::CommandQueue::Graphics);
+
+        nvrhi::IDevice* device = m_Context.GetNvrhiDevice();
+        device->executeCommandList(m_CommandList, nvrhi::CommandQueue::Graphics);
+
+        if (m_Data)
+        {
+            const uint32_t slot = m_Data->FrameQueryIndex;
+            device->setEventQuery(m_Data->FrameQueries[slot], nvrhi::CommandQueue::Graphics);
+            m_Data->FrameQueryPending[slot] = true;
+            m_Data->FrameQueryIndex = (slot + 1) % Renderer::Data::FramesInFlight;
+        }
 
         m_Context.EndFrame();
         m_Context.GetNvrhiDevice()->runGarbageCollection();
@@ -989,12 +1015,15 @@ namespace Vela
             desc.byteSize = size;
             desc.isConstantBuffer = true;
             desc.isVolatile = true;
-            desc.maxVersions = 8;
+            desc.maxVersions = 16;
             desc.initialState = nvrhi::ResourceStates::ConstantBuffer;
             desc.keepInitialState = true;
             desc.debugName = name;
             return device->createBuffer(desc);
         };
+
+        for (nvrhi::EventQueryHandle& query : m_Data->FrameQueries)
+            query = device->createEventQuery();
 
         m_Data->FrameConstantBuffer = createVolatile(sizeof(FrameConstants), "FrameConstants");
         m_Data->PrepassConstantBuffer = createVolatile(sizeof(PrepassConstants), "PrepassConstants");

@@ -1,0 +1,75 @@
+{
+  "Entities": [
+    {
+      "Components": {
+        "BoxCollider": {
+          "HalfExtents": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "IsTrigger": false,
+          "Offset": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "MeshRenderer": {
+          "CastShadows": true,
+          "MaterialPath": "Materials/Checker.velamat",
+          "MeshPath": "Models/Cube.gltf",
+          "PrimitiveIndex": 0,
+          "ReceiveShadows": true,
+          "Visible": true
+        },
+        "RigidBody": {
+          "AngularDamping": 0.10000000149011612,
+          "AngularVelocity": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "FreezeRotation": false,
+          "Friction": 0.5,
+          "LinearDamping": 0.05000000074505806,
+          "LinearVelocity": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "Mass": 1.0,
+          "Restitution": 0.30000001192092896,
+          "Type": 1,
+          "UseGravity": true
+        },
+        "Script": {
+          "Enabled": true,
+          "ScriptPath": "Scripts/Lifetime.lua"
+        },
+        "Transform": {
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "Scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "Translation": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "Name": "Crate",
+      "Parent": "",
+      "UUID": "e2155e8deb1526fe"
+    }
+  ],
+  "Name": "EngineShowcase",
+  "VelaScene": 1
+}

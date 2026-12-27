@@ -39,6 +39,13 @@ jobs:
           ./VelaCli --command "scene new CI"
           ./VelaCli --command "entity list"
 
+      - name: Play the showcase scene
+        run: |
+          cd build/bin
+          ./VelaCli --scene Scenes/EngineShowcase.velascene --command "simulate 3"
+          ./VelaPlayer Scenes/EngineShowcase.velascene --headless --frames 90 \
+            --screenshot TestOutput/ci-showcase.png
+
       - name: Upload rendered images
         if: always()
         uses: actions/upload-artifact@v4

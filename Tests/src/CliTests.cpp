@@ -329,11 +329,84 @@ VELA_TEST(Cli, RunsScriptsAndStopsOnError)
     VELA_EXPECT_TRUE(!processor.GetScene().FindEntityByName("NeverCreated").IsValid());
 }
 
+VELA_TEST(Cli, SimulatesPlayMode)
+{
+    CommandProcessor processor;
+    std::string output;
+
+    VELA_REQUIRE(Run(processor, "scene new Play", &output));
+    VELA_REQUIRE(Run(processor, "entity create Ground", &output));
+    VELA_REQUIRE(Run(processor, "component add Ground BoxCollider halfExtents=10,0.5,10", &output));
+    VELA_REQUIRE(Run(processor, "component set Ground Transform position=0,-0.5,0", &output));
+    VELA_REQUIRE(Run(processor, "entity create Ball", &output));
+    VELA_REQUIRE(Run(processor, "component add Ball RigidBody type=dynamic", &output));
+    VELA_REQUIRE(Run(processor, "component add Ball SphereCollider radius=0.5", &output));
+    VELA_REQUIRE(Run(processor, "component set Ball Transform position=0,4,0", &output));
+
+    VELA_REQUIRE(Run(processor, "simulate 2", &output));
+    json result = ParseOutput(output);
+    VELA_EXPECT_EQ(result["steps"].get<int>(), 120);
+    VELA_EXPECT_EQ(result["ticks"].get<int>(), 120);
+    VELA_EXPECT_EQ(result["bodies"].get<int>(), 2);
+    VELA_EXPECT_EQ(result["failedScripts"].get<int>(), 0);
+
+    // The ball fell onto the ground and stopped there.
+    const Entity ball = processor.GetScene().FindEntityByName("Ball");
+    VELA_REQUIRE(ball.IsValid());
+    VELA_EXPECT_NEAR(ball.GetComponent<TransformComponent>().Local.Translation.y, 0.5f, 0.1f);
+
+    VELA_REQUIRE(Run(processor, "physics info", &output));
+    result = ParseOutput(output);
+    VELA_EXPECT_TRUE(result["steps"].get<int>() >= 120);
+
+    VELA_REQUIRE(Run(processor, "physics raycast 0,10,0 0,-1,0 100", &output));
+    result = ParseOutput(output);
+    VELA_EXPECT_TRUE(result["hit"].get<bool>());
+    VELA_EXPECT_EQ(result["entity"].get<std::string>(), std::string("Ball"));
+
+    VELA_REQUIRE(Run(processor, "physics gravity 0,-4,0", &output));
+    result = ParseOutput(output);
+    VELA_EXPECT_NEAR(result["gravity"][1].get<float>(), -4.0f, 1e-4f);
+
+    // Replacing the scene drops play mode and its physics bodies.
+    VELA_REQUIRE(Run(processor, "scene new Fresh", &output));
+    VELA_REQUIRE(Run(processor, "physics info", &output));
+    result = ParseOutput(output);
+    VELA_EXPECT_EQ(result["bodies"].get<int>(), 0);
+    VELA_EXPECT_EQ(result["scripts"].get<int>(), 0);
+}
+
+VELA_TEST(Cli, ReportsScriptCommands)
+{
+    CommandProcessor processor;
+    std::string output;
+
+    VELA_REQUIRE(Run(processor, "scene new Scripts", &output));
+    VELA_REQUIRE(Run(processor, "entity create Actor", &output));
+    VELA_REQUIRE(Run(processor, "component add Actor Script script=Scripts/Spinner.lua", &output));
+
+    VELA_REQUIRE(Run(processor, "script list", &output));
+    json result = ParseOutput(output);
+    VELA_EXPECT_EQ(result["count"].get<int>(), 1);
+    VELA_EXPECT_EQ(result["scripts"][0]["path"].get<std::string>(), std::string("Scripts/Spinner.lua"));
+    VELA_EXPECT_FALSE(result["scripts"][0]["failed"].get<bool>());
+
+    // A broken command reports the engine error instead of crashing.
+    std::string errorOutput;
+    VELA_EXPECT_FALSE(Run(processor, "script start Missing", &errorOutput));
+    VELA_EXPECT_TRUE(errorOutput.find("not found") != std::string::npos);
+
+    VELA_REQUIRE(Run(processor, "script stop Actor", &output));
+    VELA_REQUIRE(Run(processor, "script list", &output));
+    result = ParseOutput(output);
+    VELA_EXPECT_EQ(result["count"].get<int>(), 0);
+}
+
 VELA_TEST(Cli, ExposesHelp)
 {
     const std::string help = CommandProcessor::GetHelpText();
     for (const char* command : {"scene new", "entity create", "component add", "prefab instantiate",
-             "render screenshot", "scene validate"})
+             "render screenshot", "scene validate", "simulate", "physics raycast", "script list"})
     {
         VELA_EXPECT_TRUE(help.find(command) != std::string::npos);
     }
