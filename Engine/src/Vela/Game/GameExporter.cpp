@@ -331,7 +331,7 @@ namespace Vela
         for (const std::string& logicalPath : result.Assets)
         {
             const std::filesystem::path destination = assetsDirectory / logicalPath;
-            if (!FileSystem::CopyFile(VFS::Resolve(logicalPath), destination))
+            if (!FileSystem::CopyFileTo(VFS::Resolve(logicalPath), destination))
             {
                 result.Message = "cannot copy asset " + logicalPath;
                 return result;
@@ -339,7 +339,7 @@ namespace Vela
         }
 
         result.ExecutablePath = output / runtime.filename();
-        if (!FileSystem::CopyFile(runtime, result.ExecutablePath))
+        if (!FileSystem::CopyFileTo(runtime, result.ExecutablePath))
         {
             result.Message = "cannot copy the runtime executable to " + result.ExecutablePath.string();
             return result;

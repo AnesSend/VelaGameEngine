@@ -66,6 +66,10 @@ Follow [Hazel](https://docs.hazelengine.com/HazelForEngineers/DeveloperGuide#nam
 - `Ref<T>` for shared ownership, `Scope<T>` for unique ownership.
 - 4 spaces, no tabs, braces on their own line, `nullptr` over `NULL`, no `using namespace` in headers.
 - Comments explain *why*; never narrate the diff or restate the code.
+- Never name an engine function after a Win32 macro (`CopyFile`, `DeleteFile`, `MoveFile`,
+  `CreateDirectory`, `DrawText`, `LoadImage`, `min`/`max`). `<Windows.h>` turns those into macros, so
+  the definition silently gets a different name and only the Windows link fails:
+  `FileSystem::CopyFileTo` exists for exactly this reason.
 
 ## Renderer invariants (learned the hard way)
 

@@ -2,7 +2,7 @@
 
 - Engine: C++20, CMake, Vulkan via NVRHI, GLFW, glm; vendored deps under `ThirdParty/` (no network at build time).
 - Build: `cmake -S . -B build && cmake --build build -j 16`; tests: `cd build/bin && ./VelaTests`.
-  Headless Vulkan runs on lavapipe (`llvmpipe`), no GPU/display needed. 51 tests, ~2s.
+  Headless Vulkan runs on lavapipe (`llvmpipe`), no GPU/display needed. 139 tests, ~4s.
 - Renderer pitfalls that cost a day (see `.agents/skills/vela-renderer-debug`):
   - Push constants only reach a shader if the pipeline's binding layout declares
     `BindingLayoutItem::PushConstants`. Missing => zero model matrix => geometry at a point.
@@ -36,6 +36,17 @@
   (model, wraps `Cli::CommandProcessor`) + `ImGuiRenderer` (NVRHI backend). Headless verification:
   `./VelaEditor --headless --scene Scenes/EngineShowcase.velascene --select Mover --frames 5
   --screenshot ui.png` (`--play` also works). Always look at the PNG.
+- Shipping: `GameExporter` (`Engine/src/Vela/Game`) cooks a saved scene into `<out>/VelaPlayer` +
+  `<out>/Assets` + `<out>/game.velaconfig`. Dependency walk = every quoted string in
+  `.velascene/.velaprefab/.velamat/.lua` that exists under the asset root, plus glTF `uri` sidecars,
+  plus all `Shaders/*.spv`. Re-export wipes `<out>/Assets`; the scene must live under the asset root.
+  Surfaces: `VelaCli export`, editor File > Export Game (Ctrl+E), `VelaEditor --export <dir>`.
+- Picking: `Picking::RaycastScene` (`Scene/ScenePicking`) = mesh AABB (`Bounds::Transformed`) slab
+  test in world space, no physics needed; `EditorState::PickEntity` is the click path and
+  `VelaCli "scene pick <o> <d>"` the agent path. `Bounds::Intersects` returns distance 0 when the
+  ray starts inside the box.
+- Tests that use `EditorState::ExportGame` need `VelaPlayer` next to `VelaTests`; `Tests/CMakeLists.txt`
+  adds `add_dependencies(VelaTests VelaRuntime)` (target is `VelaRuntime`, output name `VelaPlayer`).
 - ImGui backend traps (all documented in AGENTS.md): NVRHI already flips the viewport (projection must
   negate y), clip rects go to the scissor not a per-command viewport (`nvrhi::Rect(minX, maxX, minY,
   maxY)`), ImGui vertex/index buffers cannot be volatile, `VertexBufferBinding` has no stride field,
