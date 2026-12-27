@@ -33,6 +33,25 @@ namespace Vela
             return result;
         }
 
+        // The package executable carries the game's name, so anything that is not
+        // safe in a file name becomes an underscore.
+        std::string SanitizeFileName(std::string_view name)
+        {
+            std::string result;
+            for (const char character : name)
+            {
+                const bool allowed = std::isalnum(static_cast<unsigned char>(character)) != 0 ||
+                    character == '.' || character == '_' || character == '-';
+                result.push_back(allowed ? character : '_');
+            }
+
+            while (!result.empty() && (result.front() == '.' || result.front() == '_'))
+                result.erase(result.begin());
+            while (!result.empty() && (result.back() == '.' || result.back() == '_'))
+                result.pop_back();
+            return result;
+        }
+
         std::string NormalizeLogicalPath(std::string_view path)
         {
             std::string result(path);
@@ -288,6 +307,7 @@ namespace Vela
         }
 
         std::string gameName = options.GameName.empty() ? scene.GetName() : options.GameName;
+        gameName = SanitizeFileName(gameName);
         if (gameName.empty())
             gameName = "Game";
 
@@ -338,7 +358,9 @@ namespace Vela
             }
         }
 
-        result.ExecutablePath = output / runtime.filename();
+        // Ship the runtime under the game's name so a package reads as the game, not
+        // as the engine; the extension stays whatever the runtime binary uses.
+        result.ExecutablePath = output / (gameName + runtime.extension().string());
         if (!FileSystem::CopyFileTo(runtime, result.ExecutablePath))
         {
             result.Message = "cannot copy the runtime executable to " + result.ExecutablePath.string();

@@ -199,8 +199,9 @@ VELA_TEST(Export, WritesAFolderThatRunsOnItsOwn)
         VELA_EXPECT_TRUE(FileSystem::Exists(copied));
     }
 
+    // The package executable is named after the game, not after the runtime.
     VELA_EXPECT_TRUE(FileSystem::Exists(result.ExecutablePath));
-    VELA_EXPECT_EQ(result.ExecutablePath.filename().string(), std::string("VelaPlayer"));
+    VELA_EXPECT_EQ(result.ExecutablePath.filename().string(), std::string("Showcase"));
 
     GameConfig config;
     VELA_REQUIRE(GameConfig::Load(result.ConfigPath, config));
@@ -216,6 +217,25 @@ VELA_TEST(Export, WritesAFolderThatRunsOnItsOwn)
     SceneSerializer serializer(scene);
     VELA_EXPECT_TRUE(serializer.Deserialize(packagedScene));
     VELA_EXPECT_EQ(scene.GetName(), std::string("EngineShowcase"));
+}
+
+VELA_TEST(Export, NamesTheExecutableAfterTheGame)
+{
+    const std::filesystem::path directory = FreshDirectory("export-name");
+    const std::filesystem::path runtime = WriteFakeRuntime(directory);
+
+    GameExporter exporter;
+    GameExportOptions options;
+    options.ScenePath = ShowcaseScene;
+    options.OutputDirectory = directory / "Game";
+    options.RuntimeExecutable = runtime;
+    options.GameName = "My Game: v2/3";
+
+    const GameExportResult result = exporter.Export(options);
+    VELA_REQUIRE(result.Success);
+    VELA_EXPECT_EQ(result.ExecutablePath.filename().string(), std::string("My_Game__v2_3"));
+    VELA_EXPECT_TRUE(FileSystem::Exists(directory / "Game" / "My_Game__v2_3"));
+    VELA_EXPECT_TRUE(FileSystem::Exists(result.ConfigPath));
 }
 
 VELA_TEST(Export, ReplacesStaleAssetsOnReexport)

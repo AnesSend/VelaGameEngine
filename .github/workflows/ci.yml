@@ -52,7 +52,7 @@ jobs:
           cd build/bin
           ./VelaCli --scene Scenes/EngineShowcase.velascene --command "export output=$RUNNER_TEMP/Showcase"
           test -f "$RUNNER_TEMP/Showcase/game.velaconfig"
-          test -x "$RUNNER_TEMP/Showcase/VelaPlayer"
+          test -x "$RUNNER_TEMP/Showcase/EngineShowcase"
           cd "$RUNNER_TEMP/Showcase"
           ./VelaPlayer --headless --frames 90 --screenshot shot.png > run.json
           cat run.json
@@ -67,6 +67,13 @@ jobs:
           assert pathlib.Path(summary["screenshot"]).stat().st_size > 10_000, "screenshot looks empty"
           print("export ok:", summary["entities"], "entities")
           PY
+
+      - name: Upload the exported game
+        uses: actions/upload-artifact@v4
+        with:
+          name: vela-showcase-linux
+          path: ${{ runner.temp }}/Showcase
+          if-no-files-found: error
 
       - name: Render the editor headless
         run: |
@@ -106,3 +113,25 @@ jobs:
 
       - name: Build
         run: cmake --build build --config Release -j 4
+
+      # The showcase ships as a downloadable Windows build, which is the only way to
+      # get a real .exe package out of a Linux-only agent session. Exporting needs no
+      # GPU, so it works on a runner without a Vulkan driver.
+      - name: Export the showcase
+        shell: pwsh
+        working-directory: build/bin/Release
+        run: |
+          ./VelaCli.exe --scene Scenes/EngineShowcase.velascene --command "export output=Exports/EngineShowcase"
+          if (-not (Test-Path "Exports/EngineShowcase/EngineShowcase.exe")) {
+            throw "the package has no game executable"
+          }
+          "Double click EngineShowcase.exe to play. It needs a Vulkan 1.2 driver." |
+            Out-File -FilePath Exports/EngineShowcase/README.txt -Encoding utf8
+          Get-ChildItem Exports/EngineShowcase | Select-Object Name, Length
+
+      - name: Upload the exported game
+        uses: actions/upload-artifact@v4
+        with:
+          name: vela-showcase-windows
+          path: build/bin/Release/Exports/EngineShowcase
+          if-no-files-found: error

@@ -47,7 +47,7 @@ Package the showcase and run the result, which is how a shipping build is verifi
 ```bash
 cd build/bin
 ./VelaCli --scene Scenes/EngineShowcase.velascene --command "export output=/tmp/Showcase"
-cd /tmp/Showcase && ./VelaPlayer --headless --frames 60 --screenshot shot.png
+cd /tmp/Showcase && ./EngineShowcase --headless --frames 60 --screenshot shot.png
 ```
 
 - The suite runs headless on lavapipe; no GPU or display is required.
@@ -181,9 +181,10 @@ graphical session. See `.agents/skills/vela-cli/SKILL.md` for the command refere
 ## Exporting a game
 
 `Vela::GameExporter` (`Engine/src/Vela/Game/GameExporter`) cooks a saved scene into a folder that runs
-on its own: `VelaPlayer`, the assets the scene reaches, the engine shader bytecode and a
-`game.velaconfig` the runtime reads when it starts without arguments. `VelaCli export` and
-`EditorState::ExportGame` (File > Export Game, `Ctrl+E`) are thin wrappers over it.
+on its own: the runtime binary renamed after the game, the assets the scene reaches, the engine shader
+bytecode and a `game.velaconfig` the runtime reads when it starts without arguments. `VelaCli export`,
+`VelaEditor --export <dir>` and `EditorState::ExportGame` (File > Export Game, `Ctrl+E`) are thin
+wrappers over it.
 
 - **The dependency walk is generic on purpose.** Asset references are discovered by walking every
   quoted string in the scene, prefab, material and Lua files and keeping the ones that exist under the
@@ -198,8 +199,13 @@ on its own: `VelaPlayer`, the assets the scene reaches, the engine shader byteco
   package that cannot start.
 - **The editor never ships.** `VelaPlayer` links only the engine library; nothing in the export path
   copies editor state or code. Do not add an editor dependency to `Vela` to make packaging easier.
-- **A package is one executable plus one asset folder.** Only `VelaPlayer` is copied; a Windows target
-  still needs the MSVC runtime and a Vulkan loader, and every target needs a Vulkan 1.2+ driver.
+- **A package is one executable plus one asset folder.** The runtime binary is copied under the game's
+  name, keeping its extension (`EngineShowcase.exe` on Windows), so the folder reads as the game and
+  not as the engine. A Windows target still needs the MSVC runtime and a Vulkan loader, and every
+  target needs a Vulkan 1.2+ driver.
+- **CI publishes the package.** The Linux job uploads `vela-showcase-linux` and the Windows job uploads
+  `vela-showcase-windows` (built with `VelaCli export`, no GPU needed), so a runnable `.exe` can be
+  downloaded from an Actions run without a Windows machine.
 
 ## Simulation invariants (learned the hard way)
 

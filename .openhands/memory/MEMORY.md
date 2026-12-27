@@ -45,6 +45,10 @@
   test in world space, no physics needed; `EditorState::PickEntity` is the click path and
   `VelaCli "scene pick <o> <d>"` the agent path. `Bounds::Intersects` returns distance 0 when the
   ray starts inside the box.
+- Windows-only link traps (Linux links fine, so CI's Windows job is the only detector): a function
+  named after a Win32 macro (`CopyFile`, `DeleteFile`, `MoveFile`, `CreateDirectory`, `DrawText`,
+  `LoadImage`) gets renamed by `<Windows.h>` in TUs that include it, so declaration and definition
+  disagree -> `LNK2019`. `FileSystem::CopyFileTo` was renamed for this.
 - Tests that use `EditorState::ExportGame` need `VelaPlayer` next to `VelaTests`; `Tests/CMakeLists.txt`
   adds `add_dependencies(VelaTests VelaRuntime)` (target is `VelaRuntime`, output name `VelaPlayer`).
 - ImGui backend traps (all documented in AGENTS.md): NVRHI already flips the viewport (projection must

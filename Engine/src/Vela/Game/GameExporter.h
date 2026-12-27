@@ -13,7 +13,8 @@ namespace Vela
         std::string GameName;
         uint32_t WindowWidth = 1280;
         uint32_t WindowHeight = 720;
-        // Defaults to VelaPlayer next to the tool running the export.
+        // Defaults to VelaPlayer next to the tool running the export. The package
+        // copies it under the game's name, keeping the binary's extension.
         std::filesystem::path RuntimeExecutable;
     };
 
