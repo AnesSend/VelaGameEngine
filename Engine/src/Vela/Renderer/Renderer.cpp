@@ -241,6 +241,8 @@ namespace Vela
         nvrhi::SamplerHandle RepeatSampler;
 
         nvrhi::InputLayoutHandle GeometryInputLayout;
+        nvrhi::InputLayoutHandle ShadowInputLayout;
+        nvrhi::InputLayoutHandle PrepassInputLayout;
 
         nvrhi::GraphicsPipelineHandle PBRPipeline;
         nvrhi::GraphicsPipelineHandle PBRTransparentPipeline;
@@ -589,7 +591,9 @@ namespace Vela
         const uint32_t height = m_ViewportHeight;
 
         m_Data->SceneColor = CreateTexture2D(device, width, height, nvrhi::Format::RGBA16_FLOAT, "SceneColorHDR");
-        m_Data->SceneDepth = CreateTexture2D(device, width, height, nvrhi::Format::D32S8, "SceneDepth");
+        // Depth targets start in a depth layout: a colour attachment layout on a depth
+        // image is invalid and drivers reject or corrupt the transition.
+        m_Data->SceneDepth = CreateDepthTexture(width, height, "SceneDepth");
         m_Data->ViewNormals = CreateTexture2D(device, width, height, nvrhi::Format::RGBA16_FLOAT, "ViewNormals");
         m_Data->SSAORaw = CreateTexture2D(device, std::max(width / 2, 1u), std::max(height / 2, 1u),
             nvrhi::Format::R8_UNORM, "SSAO");
@@ -851,17 +855,28 @@ namespace Vela
         nvrhi::IDevice* device = m_Context.GetNvrhiDevice();
         ShaderLibrary& shaders = *m_Data->Shaders;
 
-        const nvrhi::VertexAttributeDesc attributes[] = {
+        const nvrhi::VertexAttributeDesc positionAttribute =
             nvrhi::VertexAttributeDesc().setName("POSITION").setFormat(nvrhi::Format::RGB32_FLOAT).setOffset(
-                offsetof(Vertex, Position)).setElementStride(sizeof(Vertex)),
+                offsetof(Vertex, Position)).setElementStride(sizeof(Vertex));
+        const nvrhi::VertexAttributeDesc normalAttribute =
             nvrhi::VertexAttributeDesc().setName("NORMAL").setFormat(nvrhi::Format::RGB32_FLOAT).setOffset(
-                offsetof(Vertex, Normal)).setElementStride(sizeof(Vertex)),
+                offsetof(Vertex, Normal)).setElementStride(sizeof(Vertex));
+        const nvrhi::VertexAttributeDesc texCoordAttribute =
             nvrhi::VertexAttributeDesc().setName("TEXCOORD").setFormat(nvrhi::Format::RG32_FLOAT).setOffset(
-                offsetof(Vertex, TexCoord)).setElementStride(sizeof(Vertex)),
+                offsetof(Vertex, TexCoord)).setElementStride(sizeof(Vertex));
+        const nvrhi::VertexAttributeDesc tangentAttribute =
             nvrhi::VertexAttributeDesc().setName("TANGENT").setFormat(nvrhi::Format::RGBA32_FLOAT).setOffset(
-                offsetof(Vertex, Tangent)).setElementStride(sizeof(Vertex)),
-        };
-        m_Data->GeometryInputLayout = device->createInputLayout(attributes, 4);
+                offsetof(Vertex, Tangent)).setElementStride(sizeof(Vertex));
+
+        // Each pipeline declares only the attributes its vertex shader reads: an unused
+        // attribute is a validation warning and an attribute fetch the GPU never needs.
+        const nvrhi::VertexAttributeDesc geometryAttributes[] = {
+            positionAttribute, normalAttribute, texCoordAttribute, tangentAttribute};
+        const nvrhi::VertexAttributeDesc shadowAttributes[] = {positionAttribute};
+        const nvrhi::VertexAttributeDesc prepassAttributes[] = {positionAttribute, normalAttribute};
+        m_Data->GeometryInputLayout = device->createInputLayout(geometryAttributes, 4);
+        m_Data->ShadowInputLayout = device->createInputLayout(shadowAttributes, 1);
+        m_Data->PrepassInputLayout = device->createInputLayout(prepassAttributes, 2);
 
         auto createGeometryPipeline = [&](bool transparent)
         {
@@ -897,7 +912,7 @@ namespace Vela
         {
             nvrhi::GraphicsPipelineDesc desc;
             desc.VS = shaders.Get("Shadow", nvrhi::ShaderType::Vertex);
-            desc.inputLayout = m_Data->GeometryInputLayout;
+            desc.inputLayout = m_Data->ShadowInputLayout;
             desc.bindingLayouts = {m_Data->ShadowLayout};
             desc.primType = nvrhi::PrimitiveType::TriangleList;
             desc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::Back;
@@ -915,7 +930,7 @@ namespace Vela
             nvrhi::GraphicsPipelineDesc desc;
             desc.VS = shaders.Get("Prepass", nvrhi::ShaderType::Vertex);
             desc.PS = shaders.Get("Prepass", nvrhi::ShaderType::Pixel);
-            desc.inputLayout = m_Data->GeometryInputLayout;
+            desc.inputLayout = m_Data->PrepassInputLayout;
             desc.bindingLayouts = {m_Data->PrepassLayout};
             desc.primType = nvrhi::PrimitiveType::TriangleList;
             desc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::Back;
@@ -986,8 +1001,8 @@ namespace Vela
             if (!pipeline)
                 VELA_CORE_ERROR("Failed to create the '%s' pipeline", name);
         }
-        if (!m_Data->GeometryInputLayout)
-            VELA_CORE_ERROR("Failed to create the geometry input layout");
+        if (!m_Data->GeometryInputLayout || !m_Data->ShadowInputLayout || !m_Data->PrepassInputLayout)
+            VELA_CORE_ERROR("Failed to create a vertex input layout");
     }
 
     void Renderer::EnsureConstantBuffers()
@@ -1907,7 +1922,7 @@ namespace Vela
     }
 
     nvrhi::TextureHandle Renderer::CreateRenderTexture(uint32_t width, uint32_t height, nvrhi::Format format,
-        bool withMips)
+        bool withMips, const char* debugName)
     {
         nvrhi::TextureDesc desc;
         desc.width = std::max(width, 1u);
@@ -1919,6 +1934,8 @@ namespace Vela
         desc.mipLevels = withMips ? std::max(1u, static_cast<uint32_t>(std::log2(std::max(width, height))) + 1) : 1;
         desc.initialState = nvrhi::ResourceStates::RenderTarget;
         desc.keepInitialState = true;
+        if (debugName)
+            desc.debugName = debugName;
         return m_Context.GetNvrhiDevice()->createTexture(desc);
     }
 

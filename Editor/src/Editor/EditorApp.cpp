@@ -112,6 +112,8 @@ namespace Vela
             m_GlfwInitialized = true;
             glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
             glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
+            VELA_CORE_INFO("Creating the editor window (%ux%u, vsync %s)", m_Options.Width,
+                m_Options.Height, m_Options.VSync ? "on" : "off");
             m_Window = glfwCreateWindow(static_cast<int>(m_Options.Width), static_cast<int>(m_Options.Height),
                 "Vela Editor", nullptr, nullptr);
             if (!m_Window)
@@ -1068,7 +1070,8 @@ namespace Vela
                 if (!m_CaptureTexture)
                 {
                     const nvrhi::TextureDesc desc = uiTexture->getDesc();
-                    m_CaptureTexture = m_Graphics.CreateRenderTexture(desc.width, desc.height, desc.format);
+                    m_CaptureTexture = m_Graphics.CreateRenderTexture(desc.width, desc.height, desc.format,
+                        false, "EditorCapture");
                     if (m_CaptureTexture)
                         m_Ui.ClearTextureCache();
                 }
@@ -1079,8 +1082,6 @@ namespace Vela
                     commandList->setTextureState(m_CaptureTexture, nvrhi::AllSubresources,
                         nvrhi::ResourceStates::CopyDest);
                     commandList->copyTexture(m_CaptureTexture, nvrhi::TextureSlice(), uiTexture, nvrhi::TextureSlice());
-                    commandList->setTextureState(m_CaptureTexture, nvrhi::AllSubresources,
-                        nvrhi::ResourceStates::Common);
                 }
             }
             else if (captureThisFrame)

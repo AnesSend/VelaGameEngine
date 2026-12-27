@@ -20,7 +20,7 @@ jobs:
             libvulkan-dev mesa-vulkan-drivers vulkan-tools \
             libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
             libwayland-dev wayland-protocols libxkbcommon-dev \
-            mesa-common-dev libgl1-mesa-dev
+            mesa-common-dev libgl1-mesa-dev xvfb
 
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
@@ -84,12 +84,41 @@ jobs:
           ./VelaEditor --headless --scene Scenes/EngineShowcase.velascene \
             --play --frames 60 --screenshot TestOutput/ci-editor-play.png
 
+      # The headless path never creates a swapchain, presents an image or composites
+      # the UI, so the windowed editor is rendered here as well. Validation is on:
+      # any Vulkan error fails the job instead of shipping silently.
+      - name: Render the editor with a window
+        run: |
+          cd build/bin
+          VELA_VULKAN_VALIDATION=1 xvfb-run -a -s "-screen 0 1600x900x24" \
+            ./VelaEditor --scene Scenes/EngineShowcase.velascene --frames 10 \
+            --screenshot TestOutput/ci-editor-windowed.png 2>&1 | tee windowed.log
+          python3 - <<'PY'
+          import pathlib
+          import sys
+
+          log = pathlib.Path("windowed.log").read_text()
+          errors = [line for line in log.splitlines() if "[ERROR]" in line]
+          if errors:
+              print("\n".join(errors))
+              sys.exit("the windowed editor logged errors")
+          if "Vulkan context ready" not in log:
+              sys.exit("the windowed editor never created a Vulkan device")
+          shot = pathlib.Path("TestOutput/ci-editor-windowed.png")
+          if not shot.is_file() or shot.stat().st_size < 10_000:
+              sys.exit("the windowed render looks empty")
+          print("windowed editor ok:", shot.stat().st_size, "byte render")
+          PY
+
       - name: Upload rendered images
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: test-renders
-          path: build/bin/TestOutput/*.png
+          path: |
+            build/bin/TestOutput/*.png
+            build/bin/windowed.log
+            build/bin/VelaEditor.log
           if-no-files-found: ignore
 
   # The runners have no GPU and no software Vulkan ICD on Windows, so this job
@@ -208,13 +237,20 @@ jobs:
             vcruntime140*.dll     Visual C++ runtime
             msvcp140.dll          Visual C++ runtime
             Assets/               engine assets, shaders and the sample scene
-            smoke-test.png        render produced by CI for this build
-            editor.log            log of that CI run
+            smoke-test.png        headless render produced by CI for this build
+            gui-test.png          windowed render produced by CI for this build
+            editor.log            log of the CI headless run
+            editor-windowed.log   log of the CI windowed run
 
           Troubleshooting
+            Every run writes VelaEditor.log next to VelaEditor.exe (or to %TEMP% when
+            that folder is read only). A startup failure is also shown in a dialog
+            that names the log file.
             "Failed to create Vulkan instance (-9)" means no Vulkan driver was found:
             update the GPU driver, or install the Vulkan Runtime from
             https://vulkan.lunarg.com/sdk/home#windows
+            "Vulkan loader API version" in the log shows what the loader offers; the
+            editor needs Vulkan 1.2 or newer.
           '@
           $readme | Out-File -FilePath (Join-Path $package 'README.txt') -Encoding utf8
 
@@ -293,6 +329,37 @@ jobs:
           # The proof of the run travels with the download, the driver does not.
           Copy-Item $render (Join-Path $env:RUNNER_TEMP 'VelaEditor')
           Copy-Item (Join-Path $smoke 'editor.log') (Join-Path $env:RUNNER_TEMP 'VelaEditor')
+
+          # The headless run never creates a swapchain, presents an image or composites
+          # the UI onto the window, which is exactly the path that was broken. Render a
+          # few real frames with a window and validation layers enabled.
+          Push-Location $smoke
+          ./VelaEditor.exe --scene Scenes/EngineShowcase.velascene --validation --frames 60 `
+            --screenshot gui-test.png 2>&1 | Tee-Object -FilePath gui.log
+          $guiExitCode = $LASTEXITCODE
+          Pop-Location
+          if ($guiExitCode -ne 0) {
+            Get-Content (Join-Path $smoke 'gui.log')
+            throw "the windowed editor exited with code $guiExitCode"
+          }
+
+          $guiLog = Get-Content (Join-Path $smoke 'gui.log') -Raw
+          if ($guiLog -notmatch 'Vulkan context ready') { throw 'the windowed editor created no Vulkan device' }
+          if ($guiLog -notmatch 'Wrote editor screenshot') { throw 'the windowed editor wrote no screenshot' }
+          $guiErrors = $guiLog -split "`n" | Where-Object { $_ -match '\[ERROR\]' }
+          if ($guiErrors) {
+            $guiErrors | ForEach-Object { Write-Host $_ }
+            throw 'the windowed editor logged errors, see gui.log'
+          }
+
+          $guiRender = Join-Path $smoke 'gui-test.png'
+          if (-not (Test-Path $guiRender)) { throw 'the windowed editor rendered no screenshot' }
+          $guiSize = (Get-Item $guiRender).Length
+          if ($guiSize -lt 10000) { throw "the windowed render looks empty ($guiSize bytes)" }
+          Write-Host "windowed editor ok: $guiSize byte render with validation layers"
+          Copy-Item $guiRender (Join-Path $env:RUNNER_TEMP 'VelaEditor')
+          Copy-Item (Join-Path $smoke 'gui.log') (Join-Path $env:RUNNER_TEMP 'VelaEditor/editor-windowed.log')
+          Copy-Item (Join-Path $smoke 'VelaEditor.log') (Join-Path $env:RUNNER_TEMP 'VelaEditor/VelaEditor.log')
 
       - name: Upload the editor
         uses: actions/upload-artifact@v4

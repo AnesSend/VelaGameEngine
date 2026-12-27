@@ -100,8 +100,17 @@ namespace Vela
             m_HasPlatformBackend = true;
         }
 
+        // The ImGui shaders declare their bindings explicitly, so disable NVRHI's HLSL
+        // style register-space offsets (samplers at 128, constant buffers at 256, ...).
+        // Without this the sampler is created for slot 128 while the shader reads slot 1,
+        // and every UI draw binds an invalid descriptor.
+        const nvrhi::VulkanBindingOffsets directOffsets =
+            nvrhi::VulkanBindingOffsets().setShaderResourceOffset(0).setSamplerOffset(0)
+                .setConstantBufferOffset(0).setUnorderedAccessViewOffset(0);
+
         nvrhi::BindingLayoutDesc textureLayoutDesc;
         textureLayoutDesc.visibility = nvrhi::ShaderType::All;
+        textureLayoutDesc.setBindingOffsets(directOffsets);
         textureLayoutDesc.bindings = {
             nvrhi::BindingLayoutItem::Texture_SRV(0),
             nvrhi::BindingLayoutItem::Sampler(1),
@@ -116,6 +125,11 @@ namespace Vela
 
         m_Data->LinearSampler = m_Device->createSampler(
             nvrhi::SamplerDesc().setAllFilters(true).setAllAddressModes(nvrhi::SamplerAddressMode::Clamp));
+        if (!m_Data->LinearSampler)
+        {
+            VELA_CORE_ERROR("Failed to create the ImGui sampler");
+            return false;
+        }
 
         const nvrhi::VertexAttributeDesc attributes[] = {
             nvrhi::VertexAttributeDesc()

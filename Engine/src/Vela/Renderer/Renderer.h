@@ -117,7 +117,7 @@ namespace Vela
             uint32_t& outHeight);
         bool SaveTextureToPNG(nvrhi::ITexture* texture, const std::filesystem::path& path);
         nvrhi::TextureHandle CreateRenderTexture(uint32_t width, uint32_t height, nvrhi::Format format,
-            bool withMips = false);
+            bool withMips = false, const char* debugName = nullptr);
         nvrhi::TextureHandle CreateDepthTexture(uint32_t width, uint32_t height, const char* debugName);
 
     private:

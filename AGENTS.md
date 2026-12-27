@@ -243,6 +243,49 @@ flight with `nvrhi` event queries (`Renderer::Data::FrameQueries`); without them
 are never released and NVRHI logs *"maxVersions ... is insufficient"* every frame. If you add another
 pass that writes `FrameConstants`, raise `maxVersions` or add a slot, never remove the throttle.
 
+## Windowed path and diagnostics
+
+The headless path (`--headless`) renders offscreen: it never creates a swapchain, presents an image or
+composites the UI onto a window. Bugs that only live in that path are invisible to `VelaTests` and to a
+headless screenshot, so anything touching the swapchain, presentation or UI compositing must be
+verified with a real window:
+
+```bash
+cd build/bin
+VELA_VULKAN_VALIDATION=1 xvfb-run -a -s "-screen 0 1600x900x24" \
+  ./VelaEditor --scene Scenes/EngineShowcase.velascene --frames 10 --screenshot TestOutput/windowed.png
+```
+
+CI runs exactly that on Linux and a windowed `--validation` run of the packaged Windows editor, and both
+jobs fail on any `[ERROR]` line. Keep it that way: a passing headless run is not evidence that the
+editor opens.
+
+Invariants that cost real debugging time:
+
+- **`ResourceStates::Common` is `VK_IMAGE_LAYOUT_UNDEFINED` in NVRHI.** It means "contents are
+  discarded", so it is valid only as the *before* state (`beginTrackingTextureState`) and never as the
+  target of a `setTextureState` call. A transition *to* it is rejected by the validation layers
+  (`newLayout is VK_IMAGE_LAYOUT_UNDEFINED`) and corrupts the image on real drivers. Leave a texture in
+  a real state and let `ReadbackTexture` restore the initial one.
+- **Every binding layout uses `directOffsets`.** The shaders declare bindings explicitly, so NVRHI's
+  HLSL register-space offsets must be disabled (`setShaderResourceOffset(0).setSamplerOffset(0)...`).
+  Without it a sampler lands at slot 128 while the shader reads slot 1: lavapipe tolerates it, Windows
+  drivers reject the descriptor set.
+- **Depth targets start in `DepthWrite`.** Create them with `CreateDepthTexture`; a depth image created
+  as `RenderTarget` gets a colour attachment layout, which is invalid.
+- **Swapchain images are wrapped native textures.** Name them, and remember NVRHI does not rename
+  handles it did not create, so validation messages for them carry no debug name.
+
+Diagnostics are part of the product, because a double-clicked editor has no console:
+
+- Every run writes `VelaEditor.log` next to the executable (falling back to the temp directory when that
+  folder is read only); `--log <path>` overrides it. `Log` flushes the file for warnings and errors, so
+  a crash still leaves the tail on disk.
+- A failing start or a non-zero exit is surfaced in a dialog on Windows naming the log file; the same
+  text goes to stderr everywhere else. Windows builds also log unhandled exceptions and `std::terminate`.
+- Add a `VELA_CORE_INFO` line for each startup stage (window, instance, device, swapchain, UI, scene).
+  A user log then shows which stage failed without a debugger.
+
 ## Testing rules
 
 - Every subsystem has a unit test file; new engine code needs tests in the same commit.
