@@ -32,3 +32,13 @@
 - This dev container once lost `mesa-vulkan-drivers` (all renderer tests then fail with
   "Failed to create Vulkan instance (-9)"). Fix: `sudo apt-get update && sudo apt-get install
   mesa-vulkan-drivers` - the package index must be refreshed first.
+- Editor: `VelaEditor` = `EditorApp` (in static lib `vela_editor`, so tests can boot it) + `EditorState`
+  (model, wraps `Cli::CommandProcessor`) + `ImGuiRenderer` (NVRHI backend). Headless verification:
+  `./VelaEditor --headless --scene Scenes/EngineShowcase.velascene --select Mover --frames 5
+  --screenshot ui.png` (`--play` also works). Always look at the PNG.
+- ImGui backend traps (all documented in AGENTS.md): NVRHI already flips the viewport (projection must
+  negate y), clip rects go to the scissor not a per-command viewport (`nvrhi::Rect(minX, maxX, minY,
+  maxY)`), ImGui vertex/index buffers cannot be volatile, `VertexBufferBinding` has no stride field,
+  Dear ImGui 1.93 pumps `drawData->Textures` inside `Render`, and the scene must be rendered before
+  `ImGui::BeginFrame()` so the viewport image points at a live texture.
+
