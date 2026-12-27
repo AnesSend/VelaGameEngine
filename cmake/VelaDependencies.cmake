@@ -27,7 +27,7 @@ add_subdirectory("${VELA_THIRDPARTY_DIR}/glfw" "${VELA_THIRDPARTY_BINARY_DIR}/gl
 
 # --- GLM ---------------------------------------------------------------------
 add_library(vela_glm INTERFACE)
-target_include_directories(vela_glm INTERFACE "${VELA_THIRDPARTY_DIR}/glm")
+target_include_directories(vela_glm SYSTEM INTERFACE "${VELA_THIRDPARTY_DIR}/glm")
 target_compile_definitions(vela_glm INTERFACE GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_ENABLE_EXPERIMENTAL GLM_FORCE_RADIANS)
 add_library(glm::glm ALIAS vela_glm)
 
@@ -54,7 +54,7 @@ endif()
 
 # --- nlohmann/json -----------------------------------------------------------
 add_library(vela_json INTERFACE)
-target_include_directories(vela_json INTERFACE "${VELA_THIRDPARTY_DIR}/nlohmann-json")
+target_include_directories(vela_json SYSTEM INTERFACE "${VELA_THIRDPARTY_DIR}/nlohmann-json")
 add_library(json::json ALIAS vela_json)
 
 # --- Lua ---------------------------------------------------------------------
@@ -64,7 +64,7 @@ list(REMOVE_ITEM VELA_LUA_SOURCES
     "${VELA_THIRDPARTY_DIR}/lua/luac.c"
     "${VELA_THIRDPARTY_DIR}/lua/onelua.c")
 add_library(vela_lua STATIC ${VELA_LUA_SOURCES})
-target_include_directories(vela_lua PUBLIC "${VELA_THIRDPARTY_DIR}/lua")
+target_include_directories(vela_lua SYSTEM PUBLIC "${VELA_THIRDPARTY_DIR}/lua")
 # Lua only needs to know which platform layer to compile: POSIX on Linux and
 # macOS, the Win32 layer on Windows. Defining the wrong one breaks <unistd.h>
 # and <sys/wait.h> includes on MSVC.
@@ -83,7 +83,7 @@ add_library(vela_single_header STATIC
     "${VELA_THIRDPARTY_DIR}/single_header/miniaudio_impl.c"
     "${VELA_THIRDPARTY_DIR}/single_header/cgltf_impl.c"
     "${VELA_THIRDPARTY_DIR}/single_header/stb_impl.c")
-target_include_directories(vela_single_header PUBLIC "${VELA_THIRDPARTY_DIR}/single_header")
+target_include_directories(vela_single_header SYSTEM PUBLIC "${VELA_THIRDPARTY_DIR}/single_header")
 if(UNIX AND NOT APPLE)
     target_link_libraries(vela_single_header PUBLIC ${CMAKE_DL_LIBS} m)
 endif()
@@ -97,7 +97,7 @@ add_library(vela_imgui STATIC
     "${VELA_THIRDPARTY_DIR}/imgui/imgui_demo.cpp"
     "${VELA_THIRDPARTY_DIR}/imgui/backends/imgui_impl_glfw.cpp"
     "${VELA_THIRDPARTY_DIR}/imgui/backends/imgui_impl_vulkan.cpp")
-target_include_directories(vela_imgui PUBLIC
+target_include_directories(vela_imgui SYSTEM PUBLIC
     "${VELA_THIRDPARTY_DIR}/imgui"
     "${VELA_THIRDPARTY_DIR}/imgui/backends")
 target_link_libraries(vela_imgui PUBLIC glfw Vulkan::Headers)
@@ -107,7 +107,7 @@ if(NOT MSVC)
 endif()
 
 add_library(vela_imguizmo STATIC "${VELA_THIRDPARTY_DIR}/imguizmo/src/ImGuizmo.cpp")
-target_include_directories(vela_imguizmo PUBLIC "${VELA_THIRDPARTY_DIR}/imguizmo/src")
+target_include_directories(vela_imguizmo SYSTEM PUBLIC "${VELA_THIRDPARTY_DIR}/imguizmo/src")
 target_link_libraries(vela_imguizmo PUBLIC vela_imgui glm::glm)
 if(NOT MSVC)
     target_compile_options(vela_imguizmo PRIVATE -w)
