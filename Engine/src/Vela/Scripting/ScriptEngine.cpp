@@ -1161,7 +1161,7 @@ namespace Vela
 
     float ScriptEngine::GetDeltaTime() const
     {
-        return m_Impl ? m_Impl->DeltaTime : 0.0f;
+        return m_Impl != nullptr ? static_cast<float>(m_Impl->DeltaTime) : 0.0f;
     }
 
     bool ScriptEngine::StartEntity(Entity entity, std::string& outError)
