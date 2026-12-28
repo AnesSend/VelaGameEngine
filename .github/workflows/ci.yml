@@ -84,3 +84,10 @@ jobs:
 
       - name: Build
         run: cmake --build build --config Release -j 4
+
+      - name: Upload Windows binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: vela-windows-release
+          path: build/bin/Release
+          if-no-files-found: warn
