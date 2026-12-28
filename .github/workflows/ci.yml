@@ -85,9 +85,30 @@ jobs:
       - name: Build
         run: cmake --build build --config Release -j 4
 
+      - name: Package Windows release
+        shell: pwsh
+        run: |
+          $out = "dist/windows"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          Copy-Item "build/bin/Release/*" -Destination $out -Recurse -Force
+          if (Test-Path "build/bin/Assets") {
+            Copy-Item "build/bin/Assets" -Destination "$out/Assets" -Recurse -Force
+          }
+          $vulkanCandidates = @(
+            "$env:VULKAN_SDK\Bin\vulkan-1.dll",
+            "C:\Windows\System32\vulkan-1.dll"
+          )
+          foreach ($candidate in $vulkanCandidates) {
+            if (Test-Path $candidate) {
+              Copy-Item $candidate -Destination $out -Force
+              break
+            }
+          }
+          Get-ChildItem $out | Format-Table Name, Length
+
       - name: Upload Windows binaries
         uses: actions/upload-artifact@v4
         with:
           name: vela-windows-release
-          path: build/bin/Release
-          if-no-files-found: warn
+          path: dist/windows
+          if-no-files-found: error
