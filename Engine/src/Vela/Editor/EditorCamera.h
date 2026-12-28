@@ -28,14 +28,14 @@ namespace Vela
         float GetYaw() const { return m_Yaw; }
         float GetPitch() const { return m_Pitch; }
 
-        // One frame of flight. 'input' is in camera axes: x strafes right, z flies
-        // forward along the horizontal forward direction so walking never dips when
-        // looking up or down, y climbs along world up. Input is normalised first, so
+        // One frame of flight. 'input' is in camera axes: x strafes along the camera's
+        // right vector and z flies along its full forward vector, so looking down and
+        // pressing forward dives. y climbs along world up. Input is normalised first, so
         // diagonals are not faster than straight lines, and the travel distance scales
         // with deltaTime so the camera moves at the same speed at any frame rate.
         // 'fast' multiplies the speed, which is what the Shift key does.
         void Fly(const Vector3& input, float deltaTime, bool fast = false);
-        // Slides the camera along its own right and up axes, in world units.
+        // Slides the camera along its own right axis and world up, in world units.
         void Pan(float deltaRight, float deltaUp);
         // Moves the camera along its view direction, in world units.
         void Dolly(float amount);
@@ -67,8 +67,6 @@ namespace Vela
         static constexpr float FarClip = 5000.0f;
 
     private:
-        Vector3 ComputeHorizontalForward() const;
-
         Vector3 m_Position{0.0f};
         float m_Yaw = 0.7f;
         float m_Pitch = -0.35f;

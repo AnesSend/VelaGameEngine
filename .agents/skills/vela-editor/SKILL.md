@@ -79,8 +79,10 @@ Guard shortcuts with `!io.WantTextInput`.
 ## The viewport camera and the gizmo
 
 - `EditorCamera` is a first person camera, not an orbit rig: yaw/pitch is all the orientation state.
-  `Look` rotates in place, `Fly` moves along the horizontal forward vector so walking never dips,
-  `Focus` backs off along the current view direction. Add new input to `EditorApp::UpdateCameraInput`
+  `Look` rotates in place, `Fly` moves along the **full** view direction (`W` dives when you look
+  down, climbs when you look up) and along the camera right vector for strafing, never changing the
+  orientation, and `Focus` backs off along the current view direction. Do not flatten the forward
+  vector onto the ground plane; `EditorCamera.LookingDownAndUpMovesForwardDownAndUp` guards it. Add new input to `EditorApp::UpdateCameraInput`
   and keep camera motion out of the way while `m_Gizmo.IsDragging()`.
 - All ImGuizmo calls live in `GizmoController`. It draws before picking, reports `IsOver()` (latched)
   so a click on a handle never re-picks the scene, and wraps a drag in one undo group.

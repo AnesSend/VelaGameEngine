@@ -46,7 +46,7 @@ namespace Vela
         const Vector3 direction = input / length;
         const float scale = m_MoveSpeed * deltaTime * (fast ? FastMoveMultiplier : 1.0f);
         m_Position += (GetRight() * direction.x + Vector3(0.0f, 1.0f, 0.0f) * direction.y +
-            ComputeHorizontalForward() * direction.z) * scale;
+            GetForward() * direction.z) * scale;
     }
 
     void EditorCamera::Pan(float deltaRight, float deltaUp)
@@ -96,17 +96,6 @@ namespace Vela
             return Vector3(std::cos(m_Yaw), 0.0f, -std::sin(m_Yaw));
 
         return glm::normalize(right);
-    }
-
-    Vector3 EditorCamera::ComputeHorizontalForward() const
-    {
-        const Vector3 forward = GetForward();
-        const Vector3 horizontal(forward.x, 0.0f, forward.z);
-        const float length = glm::length(horizontal);
-        if (length < 1e-5f)
-            return Vector3(0.0f, 0.0f, -1.0f);
-
-        return horizontal / length;
     }
 
     RenderView EditorCamera::GetRenderView() const

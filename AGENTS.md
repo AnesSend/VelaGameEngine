@@ -134,7 +134,9 @@ bug, because the CLI cannot do it either.
 - `EditorCamera` is a free-flying first person camera, the way Unity drives its scene view: yaw and
   pitch are the whole orientation, so looking never moves the camera and flying never turns it.
   `Look`, `Fly`, `Pan`, `Dolly` and `Focus` are the API, and it renders through the same `RenderView`
-  the runtime uses. Hold the right button to look (the cursor is captured for the duration), middle
+  the runtime uses. `Fly` follows the complete view direction, not a flattened one: looking down and
+  holding forward dives, looking up climbs, and strafing follows the camera's right vector. Moving
+  never touches yaw or pitch. Hold the right button to look (the cursor is captured for the duration), middle
   drag pans, the wheel dollies, WASD/QE fly with Shift as a speed boost, `F` frames the selection
   and `Ctrl+G` toggles the ground grid.
 - `GizmoController` (`Editor/src/Editor/GizmoController.{h,cpp}`) owns every ImGuizmo call. It draws

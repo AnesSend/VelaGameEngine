@@ -102,13 +102,13 @@ VELA_TEST(EditorCamera, PitchIsClampedAndNeverMovesTheCamera)
     VELA_EXPECT_TRUE(std::isfinite(camera.GetRight().x));
 }
 
-VELA_TEST(EditorCamera, WasdFollowsTheCameraHorizontalAxes)
+VELA_TEST(EditorCamera, ForwardFollowsTheFullViewDirection)
 {
     EditorCamera camera;
     camera.SetPosition(Vector3(0.0f));
-    camera.SetYawPitch(glm::radians(90.0f), 0.0f);
 
-    // Facing +X... wait: yaw 90 degrees turns right from -Z, which is -X.
+    // Yaw 90 degrees turns the view onto -X, so forward has to travel along -X.
+    camera.SetYawPitch(glm::radians(90.0f), 0.0f);
     const Vector3 forward = camera.GetForward();
     VELA_EXPECT_NEAR(forward.x, -1.0f, 1e-4f);
     VELA_EXPECT_NEAR(forward.z, 0.0f, 1e-4f);
@@ -118,35 +118,99 @@ VELA_TEST(EditorCamera, WasdFollowsTheCameraHorizontalAxes)
     VELA_EXPECT_NEAR(camera.GetPosition().y, 0.0f, 1e-5f);
     VELA_EXPECT_NEAR(camera.GetPosition().z, 0.0f, 1e-3f);
 
+    // Backwards is the exact opposite of forward.
     camera.SetPosition(Vector3(0.0f));
+    camera.Fly(Vector3(0.0f, 0.0f, -1.0f), 1.0f);
+    VELA_EXPECT_NEAR(camera.GetPosition().x, EditorCamera::DefaultMoveSpeed, 1e-3f);
+}
+
+VELA_TEST(EditorCamera, LookingDownAndUpMovesForwardDownAndUp)
+{
+    const float pitch = glm::radians(45.0f);
+    const float step = EditorCamera::DefaultMoveSpeed * std::cos(pitch);
+    const float climb = EditorCamera::DefaultMoveSpeed * std::sin(pitch);
+
+    EditorCamera diving;
+    diving.SetPosition(Vector3(0.0f, 10.0f, 0.0f));
+    diving.SetYawPitch(0.0f, -pitch);
+    diving.Fly(Vector3(0.0f, 0.0f, 1.0f), 1.0f);
+
+    VELA_EXPECT_TRUE(diving.GetPosition().y < 10.0f);
+    VELA_EXPECT_NEAR(diving.GetPosition().y, 10.0f - climb, 1e-3f);
+    VELA_EXPECT_NEAR(diving.GetPosition().z, -step, 1e-3f);
+
+    EditorCamera climbing;
+    climbing.SetPosition(Vector3(0.0f, 10.0f, 0.0f));
+    climbing.SetYawPitch(0.0f, pitch);
+    climbing.Fly(Vector3(0.0f, 0.0f, 1.0f), 1.0f);
+
+    VELA_EXPECT_NEAR(climbing.GetPosition().y, 10.0f + climb, 1e-3f);
+    VELA_EXPECT_NEAR(climbing.GetPosition().z, -step, 1e-3f);
+
+    // Looking as far down as the pitch clamp allows is (almost) a pure dive: the
+    // remaining horizontal step is the 1 degree the clamp holds back.
+    EditorCamera straightDown;
+    straightDown.SetPosition(Vector3(0.0f, 10.0f, 0.0f));
+    straightDown.SetYawPitch(0.0f, -EditorCamera::MaxPitch);
+    straightDown.Fly(Vector3(0.0f, 0.0f, 1.0f), 1.0f);
+    VELA_EXPECT_NEAR(straightDown.GetPosition().y,
+        10.0f - EditorCamera::DefaultMoveSpeed * std::sin(EditorCamera::MaxPitch), 1e-3f);
+    VELA_EXPECT_NEAR(straightDown.GetPosition().z,
+        -EditorCamera::DefaultMoveSpeed * std::cos(EditorCamera::MaxPitch), 1e-3f);
+}
+
+VELA_TEST(EditorCamera, StrafeFollowsTheCameraOrientation)
+{
+    EditorCamera camera;
+    camera.SetPosition(Vector3(0.0f));
+    camera.SetYawPitch(glm::radians(90.0f), 0.0f);
+
     camera.Fly(Vector3(1.0f, 0.0f, 0.0f), 1.0f);
     const Vector3 right = camera.GetRight();
     VELA_EXPECT_NEAR(camera.GetPosition().x, right.x * EditorCamera::DefaultMoveSpeed, 1e-3f);
     VELA_EXPECT_NEAR(camera.GetPosition().z, right.z * EditorCamera::DefaultMoveSpeed, 1e-3f);
     VELA_EXPECT_NEAR(camera.GetPosition().y, 0.0f, 1e-5f);
+
+    camera.SetPosition(Vector3(0.0f));
+    camera.Fly(Vector3(-1.0f, 0.0f, 0.0f), 1.0f);
+    VELA_EXPECT_NEAR(camera.GetPosition().x, -right.x * EditorCamera::DefaultMoveSpeed, 1e-3f);
+    VELA_EXPECT_NEAR(camera.GetPosition().z, -right.z * EditorCamera::DefaultMoveSpeed, 1e-3f);
 }
 
-VELA_TEST(EditorCamera, WalkingDoesNotClimbWhenLookingUpOrDown)
+VELA_TEST(EditorCamera, FlightNeverChangesTheOrientation)
+{
+    EditorCamera camera;
+    camera.SetPosition(Vector3(2.0f, 5.0f, -3.0f));
+    camera.SetYawPitch(0.9f, -0.6f);
+
+    const Vector3 forward = camera.GetForward();
+    const Vector3 right = camera.GetRight();
+
+    camera.Fly(Vector3(0.0f, 0.0f, 1.0f), 0.5f, true);
+    camera.Fly(Vector3(1.0f, 1.0f, -1.0f), 0.5f);
+
+    VELA_EXPECT_NEAR(camera.GetYaw(), 0.9f, 1e-6f);
+    VELA_EXPECT_NEAR(camera.GetPitch(), -0.6f, 1e-6f);
+    VELA_EXPECT_NEAR(glm::length(camera.GetForward() - forward), 0.0f, 1e-6f);
+    VELA_EXPECT_NEAR(glm::length(camera.GetRight() - right), 0.0f, 1e-6f);
+    // And the travelled distance is now genuinely three dimensional.
+    VELA_EXPECT_TRUE(std::abs(camera.GetPosition().y - 5.0f) > 0.1f);
+}
+
+VELA_TEST(EditorCamera, QAndEAreTheVerticalFlightKeys)
 {
     EditorCamera camera;
     camera.SetPosition(Vector3(0.0f));
     camera.SetYawPitch(0.4f, glm::radians(60.0f));
-    camera.Fly(Vector3(0.0f, 0.0f, 1.0f), 0.5f);
 
-    // Forward on the ground plane: the height must not change, otherwise walking
-    // while looking at the sky would fly.
-    VELA_EXPECT_NEAR(camera.GetPosition().y, 0.0f, 1e-5f);
-    VELA_EXPECT_TRUE(glm::length(Vector3(camera.GetPosition().x, 0.0f, camera.GetPosition().z)) > 0.5f);
-
-    camera.SetPosition(Vector3(0.0f));
-    camera.SetYawPitch(0.4f, glm::radians(-70.0f));
-    camera.Fly(Vector3(0.0f, 0.0f, 1.0f), 0.5f);
-    VELA_EXPECT_NEAR(camera.GetPosition().y, 0.0f, 1e-5f);
-
-    // Q and E are the explicit vertical flight keys.
-    camera.SetPosition(Vector3(0.0f));
     camera.Fly(Vector3(0.0f, 1.0f, 0.0f), 0.5f);
     VELA_EXPECT_TRUE(camera.GetPosition().y > 1.0f);
+    VELA_EXPECT_NEAR(camera.GetPosition().x, 0.0f, 1e-5f);
+    VELA_EXPECT_NEAR(camera.GetPosition().z, 0.0f, 1e-5f);
+
+    camera.SetPosition(Vector3(0.0f));
+    camera.Fly(Vector3(0.0f, -1.0f, 0.0f), 0.5f);
+    VELA_EXPECT_TRUE(camera.GetPosition().y < -1.0f);
 }
 
 VELA_TEST(EditorCamera, DiagonalFlightIsNotFasterThanStraightFlight)
