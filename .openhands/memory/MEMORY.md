@@ -9,6 +9,13 @@
   - lavapipe resolves implicit-LOD `texture()` to NaN when screen-space derivatives are zero
     (flat normal). Bloom then spreads NaN over the frame => black screen. Use `textureLod(..., 0.0)`
     for IBL/shadow/SSAO/skybox lookups.
+- Two renderer backends since M3: `Renderer` facade + `VulkanRenderer` / `OpenGLRenderer`
+  (`Engine/src/Vela/Renderer/OpenGLRenderer.cpp`). GL needs SSAO/bloom disabled and follows
+  strict sampler-unit rules on llvmpipe; quirks are listed in `docs/OpenGLBackend.md`
+  ("Driver notes") and in the 2026-12-26 daily log. Parity test:
+  `Renderer.OpenGLAndVulkanRenderTheSameScene` (MAD ~12.8, tolerance 24).
+- Vulkan IBL shaders must not flip `v_TexCoord.y`: `Fullscreen.vert` already does, so a second
+  flip mirrors the whole environment cube (this shipped for a while and looked plausible).
 - Play mode is one code path: `PlaySession` (scripts -> fixed 1/60 s physics tick) is driven by
   `VelaPlayer`, `VelaCli simulate` and the gameplay tests. Component/property names live only in
   `Vela/Scene/ComponentProperties` (CLI + Lua both call it).
