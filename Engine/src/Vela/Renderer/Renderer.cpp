@@ -102,7 +102,7 @@ namespace Vela
 
         if (!spec.Window && BackendNeedsWindow(kind, spec) && !m_Window)
         {
-            if (!CreateWindow(kind, spec, !spec.Headless))
+            if (!CreateNativeWindow(kind, spec, !spec.Headless))
             {
                 VELA_CORE_ERROR("Failed to create the %s window", ToString(kind));
                 return false;
@@ -117,7 +117,7 @@ namespace Vela
         {
             VELA_CORE_ERROR("Failed to initialize the %s backend", ToString(kind));
             backend->Shutdown();
-            DestroyWindow();
+            DestroyNativeWindow();
             return false;
         }
 
@@ -125,7 +125,7 @@ namespace Vela
         return true;
     }
 
-    bool Renderer::CreateWindow(BackendKind kind, const RendererSpec& spec, bool visible)
+    bool Renderer::CreateNativeWindow(BackendKind kind, const RendererSpec& spec, bool visible)
     {
         if (m_Window)
             return true;
@@ -173,7 +173,7 @@ namespace Vela
         return true;
     }
 
-    void Renderer::DestroyWindow()
+    void Renderer::DestroyNativeWindow()
     {
         if (m_Window && m_OwnsWindow)
             glfwDestroyWindow(m_Window);
@@ -190,7 +190,7 @@ namespace Vela
             m_Backend = nullptr;
         }
 
-        DestroyWindow();
+        DestroyNativeWindow();
 
         if (m_OwnsGlfw)
         {

@@ -92,8 +92,8 @@ namespace Vela
 
     private:
         bool InitBackend(BackendKind kind, const RendererSpec& spec);
-        bool CreateWindow(BackendKind kind, const RendererSpec& spec, bool visible);
-        void DestroyWindow();
+        bool CreateNativeWindow(BackendKind kind, const RendererSpec& spec, bool visible);
+        void DestroyNativeWindow();
 
         Scope<RendererBackend> m_Backend;
         GLFWwindow* m_Window = nullptr;
