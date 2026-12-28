@@ -3,6 +3,7 @@
 #include "Vela/ImGui/ImGuiRenderer.h"
 
 #include "Vela/Core/Log.h"
+#include "Vela/ImGui/ImGuiContext.h"
 
 #include "imgui_impl_glfw.h"
 
@@ -51,7 +52,7 @@ namespace Vela
         return reinterpret_cast<nvrhi::ITexture*>(static_cast<uintptr_t>(textureID));
     }
 
-    bool ImGuiRenderer::Init(GLFWwindow* window, Renderer& renderer)
+    bool ImGuiRenderer::Init(GLFWwindow* window, VulkanRenderer& renderer)
     {
         if (m_Initialized)
             return true;
@@ -68,40 +69,22 @@ namespace Vela
         m_Data = CreateScope<Data>();
         m_Shaders = CreateScope<ShaderLibrary>(m_Device);
 
-        IMGUI_CHECKVERSION();
-        ImGui::CreateContext();
-        ImGuiIO& io = ImGui::GetIO();
-        io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
-        io.IniFilename = nullptr;
-        io.LogFilename = nullptr;
-        io.BackendRendererName = "nvrhi";
+        if (!CreateImGuiContext(window, ImGuiPlatform::Vulkan))
+            return false;
 
-        ImGui::StyleColorsDark();
-        ImGuiStyle& style = ImGui::GetStyle();
-        style.WindowRounding = 4.0f;
-        style.FrameRounding = 3.0f;
-        style.GrabRounding = 3.0f;
-        style.WindowBorderSize = 1.0f;
-        style.Colors[ImGuiCol_WindowBg] = ImVec4(0.09f, 0.09f, 0.11f, 1.0f);
-        style.Colors[ImGuiCol_TitleBgActive] = ImVec4(0.16f, 0.18f, 0.24f, 1.0f);
-        style.Colors[ImGuiCol_Header] = ImVec4(0.22f, 0.32f, 0.48f, 0.85f);
-        style.Colors[ImGuiCol_Button] = ImVec4(0.20f, 0.26f, 0.36f, 1.0f);
-        style.Colors[ImGuiCol_ButtonHovered] = ImVec4(0.28f, 0.38f, 0.52f, 1.0f);
+        m_HasPlatformBackend = window != nullptr;
 
-        if (window)
-        {
-            if (!ImGui_ImplGlfw_InitForVulkan(window, true))
-            {
-                VELA_CORE_ERROR("Failed to initialize the ImGui GLFW backend");
-                return false;
-            }
-
-            m_HasPlatformBackend = true;
-        }
+        // The ImGui shaders declare their bindings explicitly, so disable NVRHI's HLSL
+        // style register-space offsets (samplers at 128, constant buffers at 256, ...).
+        // Without this the sampler is created for slot 128 while the shader reads slot 1,
+        // and every UI draw binds an invalid descriptor.
+        const nvrhi::VulkanBindingOffsets directOffsets =
+            nvrhi::VulkanBindingOffsets().setShaderResourceOffset(0).setSamplerOffset(0)
+                .setConstantBufferOffset(0).setUnorderedAccessViewOffset(0);
 
         nvrhi::BindingLayoutDesc textureLayoutDesc;
         textureLayoutDesc.visibility = nvrhi::ShaderType::All;
+        textureLayoutDesc.setBindingOffsets(directOffsets);
         textureLayoutDesc.bindings = {
             nvrhi::BindingLayoutItem::Texture_SRV(0),
             nvrhi::BindingLayoutItem::Sampler(1),
@@ -116,6 +99,11 @@ namespace Vela
 
         m_Data->LinearSampler = m_Device->createSampler(
             nvrhi::SamplerDesc().setAllFilters(true).setAllAddressModes(nvrhi::SamplerAddressMode::Clamp));
+        if (!m_Data->LinearSampler)
+        {
+            VELA_CORE_ERROR("Failed to create the ImGui sampler");
+            return false;
+        }
 
         const nvrhi::VertexAttributeDesc attributes[] = {
             nvrhi::VertexAttributeDesc()
@@ -160,13 +148,8 @@ namespace Vela
         if (m_Shaders)
             m_Shaders->Clear();
 
-        if (m_HasPlatformBackend)
-        {
-            ImGui_ImplGlfw_Shutdown();
-            m_HasPlatformBackend = false;
-        }
-
-        ImGui::DestroyContext();
+        m_HasPlatformBackend = false;
+        DestroyImGuiContext();
         m_Data.reset();
         m_Initialized = false;
     }

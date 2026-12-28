@@ -8,10 +8,11 @@ namespace Vela
 {
     EditorCamera::EditorCamera()
     {
-        m_Camera.SetPerspective(FieldOfView, 0.05f, 5000.0f);
+        m_Camera.SetPerspective(FieldOfView, NearClip, FarClip);
         m_Camera.SetViewportSize(m_Width, m_Height);
-        m_Camera.SetPosition(ComputePosition());
-        m_Camera.SetRotation(glm::quatLookAtRH(ComputeForward(), Vector3(0.0f, 1.0f, 0.0f)));
+
+        // Opens framed on the world origin, looking slightly down at it.
+        Focus(Vector3(0.0f, 1.0f, 0.0f), m_FocusDistance * 0.5f);
     }
 
     void EditorCamera::SetViewportSize(uint32_t width, uint32_t height)
@@ -21,72 +22,86 @@ namespace Vela
         m_Camera.SetViewportSize(m_Width, m_Height);
     }
 
-    void EditorCamera::Orbit(float deltaYaw, float deltaPitch)
-    {
-        m_Yaw += deltaYaw;
-        m_Pitch = std::clamp(m_Pitch + deltaPitch, -MaxPitch, MaxPitch);
-    }
-
-    void EditorCamera::Pan(float deltaRight, float deltaUp)
-    {
-        m_Target += ComputeRight() * deltaRight + Vector3(0.0f, 1.0f, 0.0f) * deltaUp;
-    }
-
-    void EditorCamera::Dolly(float amount)
-    {
-        SetDistance(m_Distance * std::exp(-amount));
-    }
-
-    void EditorCamera::Move(const Vector3& localDelta)
-    {
-        m_Target += ComputeRight() * localDelta.x + Vector3(0.0f, 1.0f, 0.0f) * localDelta.y +
-            ComputeForward() * localDelta.z;
-    }
-
-    void EditorCamera::Focus(const Vector3& point, float radius)
-    {
-        m_Target = point;
-        SetDistance(std::max(radius, 0.1f) * 3.0f);
-    }
-
-    void EditorCamera::SetDistance(float distance)
-    {
-        m_Distance = std::clamp(distance, MinDistance, MaxDistance);
-    }
-
     void EditorCamera::SetYawPitch(float yaw, float pitch)
     {
         m_Yaw = yaw;
         m_Pitch = std::clamp(pitch, -MaxPitch, MaxPitch);
     }
 
-    Vector3 EditorCamera::GetPosition() const
+    void EditorCamera::Look(float deltaYaw, float deltaPitch)
     {
-        return ComputePosition();
+        m_Yaw += deltaYaw;
+        m_Pitch = std::clamp(m_Pitch + deltaPitch, -MaxPitch, MaxPitch);
     }
 
-    Vector3 EditorCamera::ComputePosition() const
+    void EditorCamera::Fly(const Vector3& input, float deltaTime, bool fast)
+    {
+        if (deltaTime <= 0.0f)
+            return;
+
+        const float length = glm::length(input);
+        if (length <= 1e-6f)
+            return;
+
+        const Vector3 direction = input / length;
+        const float scale = m_MoveSpeed * deltaTime * (fast ? FastMoveMultiplier : 1.0f);
+        m_Position += (GetRight() * direction.x + Vector3(0.0f, 1.0f, 0.0f) * direction.y +
+            GetForward() * direction.z) * scale;
+    }
+
+    void EditorCamera::Pan(float deltaRight, float deltaUp)
+    {
+        m_Position += GetRight() * deltaRight + Vector3(0.0f, 1.0f, 0.0f) * deltaUp;
+    }
+
+    void EditorCamera::Dolly(float amount)
+    {
+        m_Position += GetForward() * amount;
+    }
+
+    void EditorCamera::Focus(const Vector3& point, float radius)
+    {
+        const float halfFieldOfView = glm::radians(FieldOfView) * 0.5f;
+        // Back off far enough for the sphere to sit inside the vertical field of view,
+        // with some room around it so focused objects do not touch the viewport edges.
+        const float distance = std::max(1.5f * std::max(radius, 0.1f) / std::sin(halfFieldOfView), MinFocusDistance);
+        m_FocusDistance = distance;
+        m_Position = point - GetForward() * distance;
+    }
+
+    Vector3 EditorCamera::GetTarget() const
+    {
+        return m_Position + GetForward() * m_FocusDistance;
+    }
+
+    void EditorCamera::SetMoveSpeed(float unitsPerSecond)
+    {
+        m_MoveSpeed = std::clamp(unitsPerSecond, MinMoveSpeed, MaxMoveSpeed);
+    }
+
+    Vector3 EditorCamera::GetForward() const
     {
         const float cosPitch = std::cos(m_Pitch);
-        const Vector3 offset(cosPitch * std::sin(m_Yaw), std::sin(m_Pitch), cosPitch * std::cos(m_Yaw));
-        return m_Target + offset * m_Distance;
+        return Vector3(-cosPitch * std::sin(m_Yaw), std::sin(m_Pitch), -cosPitch * std::cos(m_Yaw));
     }
 
-    Vector3 EditorCamera::ComputeForward() const
+    Vector3 EditorCamera::GetRight() const
     {
-        return glm::normalize(m_Target - ComputePosition());
-    }
+        const Vector3 forward = GetForward();
+        const Vector3 right = glm::cross(forward, Vector3(0.0f, 1.0f, 0.0f));
+        // Looking straight up or down leaves forward parallel to world up, where the
+        // cross product collapses; the pitch clamp keeps us just short of it, but the
+        // fallback keeps the basis well defined for any state a caller sets.
+        if (glm::length(right) < 1e-5f)
+            return Vector3(std::cos(m_Yaw), 0.0f, -std::sin(m_Yaw));
 
-    Vector3 EditorCamera::ComputeRight() const
-    {
-        return glm::normalize(glm::cross(ComputeForward(), Vector3(0.0f, 1.0f, 0.0f)));
+        return glm::normalize(right);
     }
 
     RenderView EditorCamera::GetRenderView() const
     {
-        const Vector3 position = ComputePosition();
-        m_Camera.SetPosition(position);
-        m_Camera.SetRotation(glm::quatLookAtRH(ComputeForward(), Vector3(0.0f, 1.0f, 0.0f)));
+        m_Camera.SetPosition(m_Position);
+        m_Camera.SetRotation(glm::quatLookAtRH(GetForward(), Vector3(0.0f, 1.0f, 0.0f)));
         m_Camera.SetViewportSize(m_Width, m_Height);
 
         RenderView view = RenderView::FromCamera(m_Camera);

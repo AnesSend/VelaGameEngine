@@ -60,7 +60,7 @@ void main()
 {
     int face = int(u_Push.u_Params.x + 0.5);
     float roughness = u_Push.u_Params.z;
-    vec2 faceUV = vec2(v_TexCoord.x, 1.0 - v_TexCoord.y);
+    vec2 faceUV = v_TexCoord;
     vec3 normal = CubeDirection(face, faceUV);
     vec3 viewDirection = normal;
 

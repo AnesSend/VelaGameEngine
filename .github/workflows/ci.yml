@@ -20,7 +20,7 @@ jobs:
             libvulkan-dev mesa-vulkan-drivers vulkan-tools \
             libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
             libwayland-dev wayland-protocols libxkbcommon-dev \
-            mesa-common-dev libgl1-mesa-dev
+            mesa-common-dev libgl1-mesa-dev xvfb
 
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
@@ -38,6 +38,7 @@ jobs:
           ./VelaCli --version
           ./VelaCli --command "scene new CI"
           ./VelaCli --command "entity list"
+          ./VelaCli --scene Scenes/EngineShowcase.velascene --command "scene pick 0,4,8 0,-1,-0.6"
 
       - name: Play the showcase scene
         run: |
@@ -45,6 +46,34 @@ jobs:
           ./VelaCli --scene Scenes/EngineShowcase.velascene --command "simulate 3"
           ./VelaPlayer Scenes/EngineShowcase.velascene --headless --frames 90 \
             --screenshot TestOutput/ci-showcase.png
+
+      - name: Export the showcase and play the package
+        run: |
+          cd build/bin
+          ./VelaCli --scene Scenes/EngineShowcase.velascene --command "export output=$RUNNER_TEMP/Showcase"
+          test -f "$RUNNER_TEMP/Showcase/game.velaconfig"
+          test -x "$RUNNER_TEMP/Showcase/EngineShowcase"
+          cd "$RUNNER_TEMP/Showcase"
+          ./EngineShowcase --headless --frames 90 --screenshot shot.png > run.json
+          cat run.json
+          python3 - <<'PY'
+          import json, pathlib, sys
+          text = pathlib.Path("run.json").read_text()
+          summary = json.loads(text[text.index("{"): text.rindex("}") + 1])
+          assert summary["config"], "the runtime did not pick up game.velaconfig"
+          assert summary["rendered"], "the exported game did not render"
+          assert summary["failedScripts"] == 0, summary
+          assert summary["entities"] > 0, summary
+          assert pathlib.Path(summary["screenshot"]).stat().st_size > 10_000, "screenshot looks empty"
+          print("export ok:", summary["entities"], "entities")
+          PY
+
+      - name: Upload the exported game
+        uses: actions/upload-artifact@v4
+        with:
+          name: vela-showcase-linux
+          path: ${{ runner.temp }}/Showcase
+          if-no-files-found: error
 
       - name: Render the editor headless
         run: |
@@ -55,12 +84,90 @@ jobs:
           ./VelaEditor --headless --scene Scenes/EngineShowcase.velascene \
             --play --frames 60 --screenshot TestOutput/ci-editor-play.png
 
+      # The headless path never creates a swapchain, presents an image or composites
+      # the UI, so the windowed editor is rendered here as well. Validation is on:
+      # any Vulkan error fails the job instead of shipping silently.
+      - name: Render the editor with a window
+        run: |
+          cd build/bin
+          VELA_VULKAN_VALIDATION=1 xvfb-run -a -s "-screen 0 1600x900x24" \
+            ./VelaEditor --scene Scenes/EngineShowcase.velascene --frames 10 \
+            --screenshot TestOutput/ci-editor-windowed.png 2>&1 | tee windowed.log
+          python3 - <<'PY'
+          import pathlib
+          import sys
+
+          log = pathlib.Path("windowed.log").read_text()
+          errors = [line for line in log.splitlines() if "[ERROR]" in line]
+          if errors:
+              print("\n".join(errors))
+              sys.exit("the windowed editor logged errors")
+          if "Vulkan context ready" not in log:
+              sys.exit("the windowed editor never created a Vulkan device")
+          shot = pathlib.Path("TestOutput/ci-editor-windowed.png")
+          if not shot.is_file() or shot.stat().st_size < 10_000:
+              sys.exit("the windowed render looks empty")
+          print("windowed editor ok:", shot.stat().st_size, "byte render")
+          PY
+
+      # The OpenGL backend is the fallback for machines without a Vulkan driver, so it
+      # gets the same treatment: the whole suite, the showcase and the editor, under a
+      # virtual display because OpenGL always needs a real context.
+      - name: Unit tests on the OpenGL backend
+        run: |
+          cd build/bin
+          xvfb-run -a -s "-screen 0 1600x900x24" env VELA_BACKEND=opengl ./VelaTests --verbose
+
+      - name: Play the showcase on the OpenGL backend
+        run: |
+          cd build/bin
+          xvfb-run -a -s "-screen 0 1600x900x24" ./VelaPlayer Scenes/EngineShowcase.velascene \
+            --backend opengl --headless --frames 90 --screenshot TestOutput/ci-showcase-opengl.png \
+            > run-opengl.json
+          cat run-opengl.json
+          python3 - <<'PY'
+          import json, pathlib, sys
+          text = pathlib.Path("run-opengl.json").read_text()
+          summary = json.loads(text[text.index("{"): text.rindex("}") + 1])
+          assert summary["rendered"], "the OpenGL runtime did not render"
+          assert summary["failedScripts"] == 0, summary
+          shot = pathlib.Path(summary["screenshot"])
+          assert shot.stat().st_size > 10_000, "screenshot looks empty"
+          print("opengl runtime ok:", summary["entities"], "entities")
+          PY
+
+      - name: Render the editor with the OpenGL backend
+        run: |
+          cd build/bin
+          xvfb-run -a -s "-screen 0 1600x900x24" ./VelaEditor --backend opengl \
+            --scene Scenes/EngineShowcase.velascene --frames 10 --select Mover \
+            --screenshot TestOutput/ci-editor-opengl.png 2>&1 | tee opengl.log
+          python3 - <<'PY'
+          import pathlib, sys
+          log = pathlib.Path("opengl.log").read_text()
+          errors = [line for line in log.splitlines() if "[ERROR]" in line]
+          if errors:
+              print("\n".join(errors))
+              sys.exit("the OpenGL editor logged errors")
+          if "ImGui" not in log or "OpenGL" not in log:
+              sys.exit("the OpenGL editor never created its UI")
+          shot = pathlib.Path("TestOutput/ci-editor-opengl.png")
+          if not shot.is_file() or shot.stat().st_size < 10_000:
+              sys.exit("the OpenGL editor render looks empty")
+          print("opengl editor ok:", shot.stat().st_size, "byte render")
+          PY
+
       - name: Upload rendered images
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: test-renders
-          path: build/bin/TestOutput/*.png
+          path: |
+            build/bin/TestOutput/*.png
+            build/bin/windowed.log
+            build/bin/opengl.log
+            build/bin/run-opengl.json
+            build/bin/VelaEditor.log
           if-no-files-found: ignore
 
   # The runners have no GPU and no software Vulkan ICD on Windows, so this job
@@ -84,3 +191,228 @@ jobs:
 
       - name: Build
         run: cmake --build build --config Release -j 4
+
+      # The showcase ships as a downloadable Windows build, which is the only way to
+      # get a real .exe package out of a Linux-only agent session. Exporting needs no
+      # GPU, so it works on a runner without a Vulkan driver.
+      - name: Export the showcase
+        shell: pwsh
+        working-directory: build/bin/Release
+        run: |
+          ./VelaCli.exe --scene Scenes/EngineShowcase.velascene --command "export output=Exports/EngineShowcase"
+          if (-not (Test-Path "Exports/EngineShowcase/EngineShowcase.exe")) {
+            throw "the package has no game executable"
+          }
+          "Double click EngineShowcase.exe to play. It needs a Vulkan 1.2 driver." |
+            Out-File -FilePath Exports/EngineShowcase/README.txt -Encoding utf8
+          Get-ChildItem Exports/EngineShowcase | Select-Object Name, Length
+
+      - name: Upload the exported game
+        uses: actions/upload-artifact@v4
+        with:
+          name: vela-showcase-windows
+          path: build/bin/Release/Exports/EngineShowcase
+          if-no-files-found: error
+
+      # The editor ships as a downloadable package so it can be tried on a real Windows
+      # machine: the executable, the Vulkan loader and the C++ runtime it needs, the
+      # engine assets and the showcase scene.
+      - name: Package the editor
+        shell: pwsh
+        working-directory: build/bin/Release
+        run: |
+          $package = Join-Path $env:RUNNER_TEMP 'VelaEditor'
+          New-Item -ItemType Directory -Force -Path $package | Out-Null
+          Copy-Item VelaEditor.exe $package
+          Copy-Item -Recurse ../Assets $package/Assets
+          # The loader lives in different places across SDK versions; System32 holds the
+          # copy the SDK's runtime component installs.
+          $loader = Get-ChildItem -Path $env:VULKAN_SDK -Recurse -Filter 'vulkan-1.dll' -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -notmatch 'arm64' } | Select-Object -First 1
+          if (-not $loader) {
+            $loader = Get-Item (Join-Path $env:SystemRoot 'System32/vulkan-1.dll') -ErrorAction SilentlyContinue
+          }
+          if (-not $loader) { throw 'no vulkan-1.dll in the Vulkan SDK or System32' }
+          Write-Host "vulkan loader: $($loader.FullName)"
+          Copy-Item $loader.FullName $package
+          foreach ($name in @('vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll')) {
+            $source = Join-Path $env:SystemRoot "System32/$name"
+            if (Test-Path $source) { Copy-Item $source $package }
+          }
+
+          $launcher = @'
+          @echo off
+          cd /d "%~dp0"
+          start "" VelaEditor.exe --scene Scenes/EngineShowcase.velascene
+          '@
+          $launcher | Out-File -FilePath (Join-Path $package 'Launch VelaEditor.cmd') -Encoding ascii
+
+          $readme = @'
+          Vela Editor - Windows x64
+          =========================
+
+          Requirements
+            * Windows 10 (1809) or newer, x64
+            * A Vulkan 1.2 capable GPU with a current driver (NVIDIA, AMD or Intel)
+            Nothing else is needed: the Vulkan loader (vulkan-1.dll) and the Visual C++
+            runtime are part of this folder.
+
+          Run
+            * Double click "Launch VelaEditor.cmd" to open the sample scene, or run
+                VelaEditor.exe --scene Scenes/EngineShowcase.velascene
+            * VelaEditor.exe                    opens an empty scene
+            * VelaEditor.exe --validation       enables Vulkan validation messages
+            * VelaEditor.exe --help             lists every option
+
+          Viewport controls
+            * Right drag                        orbit
+            * Middle drag, or Shift + right     pan
+            * Mouse wheel                       dolly
+            * W A S D, Q E                      move the camera
+            * F                                 frame the selection
+            * Left click                        select the entity under the cursor
+            * Gizmo buttons in the toolbar      translate / rotate / scale
+
+          Shortcuts
+            * Ctrl+S   save the scene
+            * Ctrl+E   export the open scene to Exports/<scene name>
+            * Ctrl+Z   undo            Ctrl+Y   redo
+            * Delete   destroy the selected entity
+            * Space    toggle play mode
+
+          Contents
+            VelaEditor.exe        the editor
+            vulkan-1.dll          Vulkan loader
+            vcruntime140*.dll     Visual C++ runtime
+            msvcp140.dll          Visual C++ runtime
+            Assets/               engine assets, shaders and the sample scene
+            smoke-test.png        headless render produced by CI for this build
+            gui-test.png          windowed render produced by CI for this build
+            editor.log            log of the CI headless run
+            editor-windowed.log   log of the CI windowed run
+
+          Troubleshooting
+            Every run writes VelaEditor.log next to VelaEditor.exe (or to %TEMP% when
+            that folder is read only). A startup failure is also shown in a dialog
+            that names the log file.
+            "Failed to create Vulkan instance (-9)" means no Vulkan driver was found:
+            update the GPU driver, or install the Vulkan Runtime from
+            https://vulkan.lunarg.com/sdk/home#windows
+            "Vulkan loader API version" in the log shows what the loader offers; the
+            editor needs Vulkan 1.2 or newer.
+          '@
+          $readme | Out-File -FilePath (Join-Path $package 'README.txt') -Encoding utf8
+
+          Get-ChildItem $package | Select-Object Name, Length
+          foreach ($required in @('VelaEditor.exe', 'vulkan-1.dll', 'msvcp140.dll',
+              'README.txt', 'Assets/Scenes/EngineShowcase.velascene')) {
+            if (-not (Test-Path (Join-Path $package $required))) {
+              throw "the editor package is missing $required"
+            }
+          }
+
+      - name: Install a software Vulkan driver for the smoke test
+        shell: pwsh
+        run: |
+          # The runner has no GPU, so the editor needs Mesa's lavapipe to create a device.
+          $archive = Join-Path $env:RUNNER_TEMP 'mesa.7z'
+          $url = 'https://github.com/pal1000/mesa-dist-win/releases/download/26.3.3/mesa3d-26.3.3-release-msvc.7z'
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          $mesa = Join-Path $env:RUNNER_TEMP 'mesa'
+          $sevenZip = (Get-Command 7z -ErrorAction SilentlyContinue).Source
+          if (-not $sevenZip) { $sevenZip = Join-Path $env:ProgramFiles '7-Zip/7z.exe' }
+          & $sevenZip x $archive "-o$mesa" -y | Out-Null
+
+          $icd = Get-ChildItem -Path $mesa -Recurse -Filter 'lvp_icd*.json' | Select-Object -First 1
+          if (-not $icd) { throw 'the Mesa archive has no lavapipe ICD' }
+          Write-Host "lavapipe: $($icd.FullName)"
+          Get-Content $icd.FullName
+
+          # Register the driver the way the loader finds ICDs on Windows, on top of the
+          # environment variables, so an older loader that ignores them still works.
+          $key = 'HKLM:\SOFTWARE\Khronos\Vulkan\Drivers'
+          New-Item -Path $key -Force | Out-Null
+          New-ItemProperty -Path $key -Name $icd.FullName -Value 0 -PropertyType DWord -Force | Out-Null
+
+          "VELA_LAVAPIPE_ICD=$($icd.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "VK_DRIVER_FILES=$($icd.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "VK_ICD_FILENAMES=$($icd.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $icd.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Smoke test the packaged editor
+        shell: pwsh
+        run: |
+          # Run a copy so the artifact keeps exactly what a user downloads. The driver
+          # sits next to the executable, which also covers loaders that resolve the ICD
+          # library relative to the application folder.
+          $smoke = Join-Path $env:RUNNER_TEMP 'SmokeTest'
+          Copy-Item -Recurse (Join-Path $env:RUNNER_TEMP 'VelaEditor') $smoke
+          $icd = Get-Item $env:VELA_LAVAPIPE_ICD
+          Copy-Item $icd.FullName $smoke
+          Copy-Item (Join-Path $icd.Directory.FullName 'vulkan_lvp.dll') $smoke
+          $env:VK_DRIVER_FILES = Join-Path $smoke $icd.Name
+          $env:VK_ICD_FILENAMES = Join-Path $smoke $icd.Name
+
+          # Drop the SDK from PATH so vulkan-1.dll has to come from the package itself.
+          $env:PATH = ($env:PATH -split ';' |
+            Where-Object { $_ -and $_ -notlike "$env:VULKAN_SDK*" }) -join ';'
+          Write-Host "loader version: $((Get-Item (Join-Path $smoke 'vulkan-1.dll')).VersionInfo.FileVersion)"
+
+          Push-Location $smoke
+          ./VelaEditor.exe --headless --scene Scenes/EngineShowcase.velascene --frames 5 --screenshot smoke-test.png 2>&1 |
+            Tee-Object -FilePath editor.log
+          $exitCode = $LASTEXITCODE
+          Pop-Location
+          if ($exitCode -ne 0) { throw "the editor exited with code $exitCode" }
+
+          $render = Join-Path $smoke 'smoke-test.png'
+          if (-not (Test-Path $render)) { throw 'the editor rendered no screenshot' }
+          $size = (Get-Item $render).Length
+          if ($size -lt 10000) { throw "the screenshot looks empty ($size bytes)" }
+
+          $log = Get-Content (Join-Path $smoke 'editor.log') -Raw
+          if ($log -notmatch "Loaded scene 'EngineShowcase'") { throw 'the editor did not open the sample scene' }
+          if ($log -match '\[ERROR\]') { throw 'the editor logged an error, see editor.log' }
+          Write-Host "editor smoke test ok: $size byte render of the sample scene"
+
+          # The proof of the run travels with the download, the driver does not.
+          Copy-Item $render (Join-Path $env:RUNNER_TEMP 'VelaEditor')
+          Copy-Item (Join-Path $smoke 'editor.log') (Join-Path $env:RUNNER_TEMP 'VelaEditor')
+
+          # The headless run never creates a swapchain, presents an image or composites
+          # the UI onto the window, which is exactly the path that was broken. Render a
+          # few real frames with a window and validation layers enabled.
+          Push-Location $smoke
+          ./VelaEditor.exe --scene Scenes/EngineShowcase.velascene --validation --frames 60 `
+            --screenshot gui-test.png 2>&1 | Tee-Object -FilePath gui.log
+          $guiExitCode = $LASTEXITCODE
+          Pop-Location
+          if ($guiExitCode -ne 0) {
+            Get-Content (Join-Path $smoke 'gui.log')
+            throw "the windowed editor exited with code $guiExitCode"
+          }
+
+          $guiLog = Get-Content (Join-Path $smoke 'gui.log') -Raw
+          if ($guiLog -notmatch 'Vulkan context ready') { throw 'the windowed editor created no Vulkan device' }
+          if ($guiLog -notmatch 'Wrote editor screenshot') { throw 'the windowed editor wrote no screenshot' }
+          $guiErrors = $guiLog -split "`n" | Where-Object { $_ -match '\[ERROR\]' }
+          if ($guiErrors) {
+            $guiErrors | ForEach-Object { Write-Host $_ }
+            throw 'the windowed editor logged errors, see gui.log'
+          }
+
+          $guiRender = Join-Path $smoke 'gui-test.png'
+          if (-not (Test-Path $guiRender)) { throw 'the windowed editor rendered no screenshot' }
+          $guiSize = (Get-Item $guiRender).Length
+          if ($guiSize -lt 10000) { throw "the windowed render looks empty ($guiSize bytes)" }
+          Write-Host "windowed editor ok: $guiSize byte render with validation layers"
+          Copy-Item $guiRender (Join-Path $env:RUNNER_TEMP 'VelaEditor')
+          Copy-Item (Join-Path $smoke 'gui.log') (Join-Path $env:RUNNER_TEMP 'VelaEditor/editor-windowed.log')
+          Copy-Item (Join-Path $smoke 'VelaEditor.log') (Join-Path $env:RUNNER_TEMP 'VelaEditor/VelaEditor.log')
+
+      - name: Upload the editor
+        uses: actions/upload-artifact@v4
+        with:
+          name: vela-editor-windows
+          path: ${{ runner.temp }}/VelaEditor
+          if-no-files-found: error

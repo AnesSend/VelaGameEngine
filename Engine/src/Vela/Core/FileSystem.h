@@ -22,7 +22,9 @@ namespace Vela
         bool WriteBinaryFile(const std::filesystem::path& path, std::span<const uint8_t> data);
 
         bool CreateDirectories(const std::filesystem::path& path);
-        bool CopyFile(const std::filesystem::path& source, const std::filesystem::path& destination);
+        // Not CopyFile: Win32 defines that as a macro, which renames the identifier in
+        // every translation unit that includes <Windows.h> and breaks the link.
+        bool CopyFileTo(const std::filesystem::path& source, const std::filesystem::path& destination);
         bool CopyDirectory(const std::filesystem::path& source, const std::filesystem::path& destination);
         bool Remove(const std::filesystem::path& path);
 

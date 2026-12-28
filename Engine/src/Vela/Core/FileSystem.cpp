@@ -113,7 +113,7 @@ namespace Vela::FileSystem
         return !ec || std::filesystem::is_directory(path);
     }
 
-    bool CopyFile(const std::filesystem::path& source, const std::filesystem::path& destination)
+    bool CopyFileTo(const std::filesystem::path& source, const std::filesystem::path& destination)
     {
         if (destination.has_parent_path())
             CreateDirectories(destination.parent_path());
@@ -147,7 +147,7 @@ namespace Vela::FileSystem
             }
             else if (entry.is_regular_file())
             {
-                if (!CopyFile(entry.path(), target))
+                if (!CopyFileTo(entry.path(), target))
                     return false;
             }
         }

@@ -2,6 +2,8 @@
 
 #include "Vela/Editor/EditorState.h"
 
+#include "Vela/Game/GameExporter.h"
+#include "Vela/Scene/ScenePicking.h"
 #include "Vela/Scene/SceneSerializer.h"
 
 namespace Vela
@@ -227,6 +229,19 @@ namespace Vela
         return true;
     }
 
+    Entity EditorState::PickEntity(const Ray& ray)
+    {
+        const std::optional<Picking::Hit> hit = Picking::RaycastScene(GetScene(), ray);
+        if (!hit)
+        {
+            ClearSelection();
+            return Entity();
+        }
+
+        Select(hit->Entity);
+        return hit->Entity;
+    }
+
     bool EditorState::SetSelectedWorldTransform(const Matrix4& world)
     {
         const Entity entity = GetSelected();
@@ -244,6 +259,27 @@ namespace Vela
             return Matrix4(1.0f);
 
         return m_Commands.GetScene().GetWorldTransform(entity);
+    }
+
+    bool EditorState::ExportGame(const std::filesystem::path& outputDirectory)
+    {
+        if (IsPlaying())
+            Stop();
+
+        if (GetScenePath().empty())
+        {
+            Log("Export needs a saved scene: File > Save first", true);
+            return false;
+        }
+
+        GameExportOptions options;
+        options.ScenePath = GetScenePath();
+        options.OutputDirectory = outputDirectory;
+
+        const GameExporter exporter;
+        const GameExportResult result = exporter.Export(options);
+        Log(result.Message, !result.Success);
+        return result.Success;
     }
 
     bool EditorState::NewScene(std::string_view name)

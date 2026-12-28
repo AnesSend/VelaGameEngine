@@ -64,6 +64,13 @@ namespace Vela
             Min = glm::min(Min, other.Min);
             Max = glm::max(Max, other.Max);
         }
+
+        // Transforms the eight corners and rebuilds an AABB around them.
+        Bounds Transformed(const Matrix4& transform) const;
+
+        // Slab test. Returns false when the ray misses, otherwise the distance
+        // along the ray to the entry point (zero when the origin is inside).
+        bool Intersects(const Ray& ray, float& outDistance) const;
     };
 
     // Axis aligned bounding box used for culling and picking.

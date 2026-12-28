@@ -1,17 +1,20 @@
 #include "EditorApp.h"
 
+#include "GizmoController.h"
+
 #include "Vela/Core/FileSystem.h"
 #include "Vela/Core/Log.h"
 #include "Vela/Core/Version.h"
 #include "Vela/Editor/EditorCamera.h"
 #include "Vela/Editor/EditorState.h"
-#include "Vela/ImGui/ImGuiRenderer.h"
 #include "Vela/Renderer/Renderer.h"
 #include "Vela/Scene/ComponentProperties.h"
 #include "Vela/Scene/Scene.h"
 
-#include "ImGuizmo.h"
 #include "imgui.h"
+
+// ImGuizmo needs the Dear ImGui types, so imgui.h has to come first.
+#include "ImGuizmo.h"
 
 #include <GLFW/glfw3.h>
 
@@ -29,6 +32,8 @@ namespace Vela
         constexpr float InspectorWidth = 360.0f;
         constexpr float ConsoleHeight = 190.0f;
         constexpr float ToolbarHeight = 34.0f;
+        // Radians of rotation per pixel of mouse movement.
+        constexpr float LookSensitivity = 0.0032f;
 
         const ImGuiWindowFlags PanelFlags = ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
             ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoBringToFrontOnFocus;
@@ -44,12 +49,10 @@ namespace Vela
         EditorOptions m_Options;
         GLFWwindow* m_Window = nullptr;
         Renderer m_Graphics;
-        ImGuiRenderer m_Ui;
         EditorState m_Editor;
         EditorCamera m_Camera;
 
         bool m_Running = false;
-        bool m_ImGuiReady = false;
         uint32_t m_FrameIndex = 0;
         double m_LastTime = 0.0;
         int m_FramebufferWidth = 0;
@@ -58,7 +61,10 @@ namespace Vela
         ImVec2 m_ViewportPosition{0.0f, 0.0f};
         ImVec2 m_ViewportSize{1.0f, 1.0f};
         bool m_ViewportHovered = false;
-        bool m_GizmoDragging = false;
+        // True while the right button owns the mouse for free look.
+        bool m_Looking = false;
+        bool m_ShowGrid = true;
+        GizmoController m_Gizmo;
 
         std::unordered_map<std::string, std::string> m_TextBuffers;
         std::vector<std::string> m_SceneFiles;
@@ -67,11 +73,6 @@ namespace Vela
         bool m_ShowSaveAs = false;
         bool m_ShowAbout = false;
         char m_PathBuffer[512] = {};
-
-        nvrhi::TextureHandle m_CaptureTexture;
-        nvrhi::TextureHandle m_UiTexture;
-        nvrhi::FramebufferHandle m_UiFramebuffer;
-        bool m_GlfwInitialized = false;
 
         bool Init();
         void Shutdown();
@@ -89,39 +90,19 @@ namespace Vela
         void DrawComponent(Entity entity, const std::string& type);
         void DrawProperty(Entity entity, const std::string& type, const std::string& property);
         void UpdateCameraInput(float deltaTime);
+        void SetCursorCaptured(bool captured);
         void FocusSelection();
+        void ExportGame();
 
         bool SaveScreenshot(const std::filesystem::path& path);
-        bool CreateUiTarget();
-        nvrhi::IFramebuffer* GetUiFramebuffer();
-        nvrhi::ITexture* GetUiTexture();
         std::string DescribeSelection() const;
     };
 
     bool EditorApp::Impl::Init()
     {
-        if (!m_Options.Headless)
-        {
-            if (!glfwInit())
-            {
-                VELA_CORE_ERROR("Failed to initialize GLFW");
-                return false;
-            }
-
-            m_GlfwInitialized = true;
-            glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
-            glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
-            m_Window = glfwCreateWindow(static_cast<int>(m_Options.Width), static_cast<int>(m_Options.Height),
-                "Vela Editor", nullptr, nullptr);
-            if (!m_Window)
-            {
-                VELA_CORE_ERROR("Failed to create the editor window");
-                return false;
-            }
-        }
-
         RendererSpec spec;
-        spec.Window = m_Window;
+        spec.Backend = m_Options.Backend;
+        spec.Title = "Vela Editor";
         spec.Headless = m_Options.Headless;
         spec.Width = m_Options.Width;
         spec.Height = m_Options.Height;
@@ -133,16 +114,17 @@ namespace Vela
             return false;
         }
 
-        m_ImGuiReady = m_Ui.Init(m_Window, m_Graphics);
-        if (!m_ImGuiReady)
+        // The backend creates the window, because Vulkan and OpenGL cannot share one.
+        m_Window = m_Graphics.GetWindow();
+        if (!m_Options.Headless && !m_Window)
         {
-            VELA_CORE_ERROR("Failed to initialize the editor UI");
+            VELA_CORE_ERROR("Failed to create the editor window");
             return false;
         }
 
-        if (m_Options.Headless && !CreateUiTarget())
+        if (!m_Graphics.InitUi(m_Window))
         {
-            VELA_CORE_ERROR("Failed to create the offscreen editor target");
+            VELA_CORE_ERROR("Failed to initialize the editor UI");
             return false;
         }
 
@@ -191,103 +173,92 @@ namespace Vela
         if (m_Editor.IsPlaying())
             m_Editor.Stop();
 
-        m_CaptureTexture = nullptr;
-        m_UiFramebuffer = nullptr;
-        m_UiTexture = nullptr;
-        if (m_ImGuiReady)
-        {
-            m_Ui.Shutdown();
-            m_ImGuiReady = false;
-        }
-
+        // The renderer owns the Dear ImGui bindings and the window, so one call
+        // tears down the UI, the backend and GLFW in the right order.
         m_Graphics.Shutdown();
-
-        if (m_Window && m_GlfwInitialized)
-        {
-            glfwDestroyWindow(m_Window);
-            m_Window = nullptr;
-        }
-
-        if (m_GlfwInitialized)
-        {
-            glfwTerminate();
-            m_GlfwInitialized = false;
-        }
-
+        m_Window = nullptr;
         m_Running = false;
-    }
-
-    bool EditorApp::Impl::CreateUiTarget()
-    {
-        nvrhi::TextureDesc desc;
-        desc.width = m_Options.Width;
-        desc.height = m_Options.Height;
-        desc.format = nvrhi::Format::RGBA8_UNORM;
-        desc.isRenderTarget = true;
-        desc.isShaderResource = true;
-        desc.initialState = nvrhi::ResourceStates::RenderTarget;
-        desc.keepInitialState = true;
-        desc.debugName = "EditorUiTarget";
-
-        m_UiTexture = m_Graphics.GetDevice()->createTexture(desc);
-        if (!m_UiTexture)
-            return false;
-
-        m_UiFramebuffer = m_Graphics.GetDevice()->createFramebuffer(
-            nvrhi::FramebufferDesc().addColorAttachment(m_UiTexture));
-        return m_UiFramebuffer != nullptr;
-    }
-
-    nvrhi::IFramebuffer* EditorApp::Impl::GetUiFramebuffer()
-    {
-        if (m_Options.Headless)
-            return m_UiFramebuffer;
-
-        return m_Graphics.GetSwapchainFramebuffer();
-    }
-
-    nvrhi::ITexture* EditorApp::Impl::GetUiTexture()
-    {
-        if (m_Options.Headless)
-            return m_UiTexture;
-
-        return m_Graphics.GetContext().GetCurrentSwapchainTexture();
     }
 
     void EditorApp::Impl::UpdateCameraInput(float deltaTime)
     {
-        ImGuiIO& io = ImGui::GetIO();
-        if (!m_ViewportHovered)
+        // A gizmo drag owns the mouse: moving the camera underneath it would make the
+        // entity chase the cursor.
+        if (m_Gizmo.IsDragging())
             return;
 
-        const float orbitSpeed = 0.005f;
-        const float panSpeed = 0.0018f * std::max(m_Camera.GetDistance(), 1.0f);
+        ImGuiIO& io = ImGui::GetIO();
 
-        if (ImGui::IsMouseDragging(ImGuiMouseButton_Right) && !io.KeyShift)
-            m_Camera.Orbit(-io.MouseDelta.x * orbitSpeed, -io.MouseDelta.y * orbitSpeed);
-
-        if (ImGui::IsMouseDragging(ImGuiMouseButton_Middle) ||
-            (ImGui::IsMouseDragging(ImGuiMouseButton_Right) && io.KeyShift))
+        // Mouse look needs the button held, which is what makes the free look feel like
+        // a first person camera instead of a sticky "mouse always steers" mode. The
+        // cursor is captured for the duration so the pointer cannot leave the window
+        // mid-look and clicking the panels never spins the view.
+        if (!m_Looking && m_ViewportHovered && !m_Editor.IsPlaying() &&
+            ImGui::IsMouseClicked(ImGuiMouseButton_Right))
         {
-            m_Camera.Pan(-io.MouseDelta.x * panSpeed, io.MouseDelta.y * panSpeed);
+            SetCursorCaptured(true);
         }
 
-        if (io.MouseWheel != 0.0f)
-            m_Camera.Dolly(io.MouseWheel * 0.15f);
+        if (m_Looking)
+        {
+            if (ImGui::IsMouseReleased(ImGuiMouseButton_Right) || ImGui::IsKeyPressed(ImGuiKey_Escape) ||
+                (m_Window != nullptr && !glfwGetWindowAttrib(m_Window, GLFW_FOCUSED)))
+            {
+                SetCursorCaptured(false);
+            }
+            else
+            {
+                m_Camera.Look(-io.MouseDelta.x * LookSensitivity, -io.MouseDelta.y * LookSensitivity);
+            }
+        }
 
-        Vector3 movement(0.0f);
-        const float speed = std::max(m_Camera.GetDistance(), 1.0f) * 0.9f * deltaTime;
-        if (ImGui::IsKeyDown(ImGuiKey_W)) movement.z += speed;
-        if (ImGui::IsKeyDown(ImGuiKey_S)) movement.z -= speed;
-        if (ImGui::IsKeyDown(ImGuiKey_A)) movement.x -= speed;
-        if (ImGui::IsKeyDown(ImGuiKey_D)) movement.x += speed;
-        if (ImGui::IsKeyDown(ImGuiKey_E)) movement.y += speed;
-        if (ImGui::IsKeyDown(ImGuiKey_Q)) movement.y -= speed;
-        if (glm::length(movement) > 0.0f)
-            m_Camera.Move(movement);
+        if (m_ViewportHovered && !m_Looking)
+        {
+            if (ImGui::IsMouseDragging(ImGuiMouseButton_Middle))
+            {
+                // Panning scales with the distance to what is being looked at, so it
+                // stays the same drag for the eye near and far from the scene.
+                const float target = glm::length(m_Camera.GetTarget() - m_Camera.GetPosition());
+                const float panScale = 0.0018f * std::max(target, 1.0f);
+                m_Camera.Pan(-io.MouseDelta.x * panScale, io.MouseDelta.y * panScale);
+            }
 
-        if (ImGui::IsKeyPressed(ImGuiKey_F))
+            if (io.MouseWheel != 0.0f)
+                m_Camera.Dolly(io.MouseWheel * std::max(m_Camera.GetMoveSpeed() * 0.15f, 0.2f));
+        }
+
+        Vector3 input(0.0f);
+        if (ImGui::IsKeyDown(ImGuiKey_W)) input.z += 1.0f;
+        if (ImGui::IsKeyDown(ImGuiKey_S)) input.z -= 1.0f;
+        if (ImGui::IsKeyDown(ImGuiKey_D)) input.x += 1.0f;
+        if (ImGui::IsKeyDown(ImGuiKey_A)) input.x -= 1.0f;
+        if (ImGui::IsKeyDown(ImGuiKey_E)) input.y += 1.0f;
+        if (ImGui::IsKeyDown(ImGuiKey_Q)) input.y -= 1.0f;
+        if (glm::length(input) > 0.0f && !io.WantTextInput)
+            m_Camera.Fly(input, deltaTime, io.KeyShift);
+
+        if (ImGui::IsKeyPressed(ImGuiKey_F) && !io.WantTextInput)
             FocusSelection();
+
+        if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_G) && !io.WantTextInput)
+            m_ShowGrid = !m_ShowGrid;
+    }
+
+    void EditorApp::Impl::SetCursorCaptured(bool captured)
+    {
+        m_Looking = captured;
+        if (m_Window == nullptr)
+            return;
+
+        // Raw motion keeps the look speed independent of the desktop cursor speed, and
+        // is skipped on platforms that do not support it.
+        if (captured && glfwRawMouseMotionSupported())
+            glfwSetInputMode(m_Window, GLFW_RAW_MOUSE_MOTION, GLFW_TRUE);
+
+        glfwSetInputMode(m_Window, GLFW_CURSOR, captured ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
+
+        if (!captured && glfwRawMouseMotionSupported())
+            glfwSetInputMode(m_Window, GLFW_RAW_MOUSE_MOTION, GLFW_FALSE);
     }
 
     void EditorApp::Impl::FocusSelection()
@@ -295,11 +266,18 @@ namespace Vela
         const Entity selected = m_Editor.GetSelected();
         if (!selected.IsValid())
         {
-            m_Camera.SetTarget(Vector3(0.0f, 1.0f, 0.0f));
+            m_Camera.Focus(Vector3(0.0f, 1.0f, 0.0f), 3.0f);
             return;
         }
 
         m_Camera.Focus(m_Editor.GetScene().GetWorldTranslation(selected), 1.5f);
+    }
+
+    void EditorApp::Impl::ExportGame()
+    {
+        // Exports land next to wherever the editor was started, which keeps the
+        // asset root untouched and the result easy to find.
+        m_Editor.ExportGame(std::filesystem::path("Exports") / m_Editor.GetScene().GetName());
     }
 
     void EditorApp::Impl::DrawMenuBar()
@@ -331,6 +309,9 @@ namespace Vela
                     m_Editor.GetScene().GetName().c_str());
                 m_ShowSaveAs = true;
             }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Export Game", "Ctrl+E", false, !m_Editor.GetScenePath().empty()))
+                ExportGame();
             ImGui::Separator();
             if (ImGui::MenuItem("Exit"))
                 m_Running = false;
@@ -383,6 +364,8 @@ namespace Vela
                 FocusSelection();
             if (ImGui::MenuItem("Reset Camera"))
                 m_Camera = EditorCamera();
+            if (ImGui::MenuItem("Show Grid", "Ctrl+G", m_ShowGrid))
+                m_ShowGrid = !m_ShowGrid;
             ImGui::Separator();
             for (EditorState::GizmoMode mode : {EditorState::GizmoMode::Translate, EditorState::GizmoMode::Rotate,
                      EditorState::GizmoMode::Scale})
@@ -765,9 +748,10 @@ namespace Vela
         m_ViewportPosition = ImGui::GetCursorScreenPos();
         m_ViewportSize = ImVec2(std::max(available.x, 1.0f), std::max(available.y, 1.0f));
 
-        if (nvrhi::ITexture* display = m_Graphics.GetDisplayTexture())
+        const TextureHandle display = m_Graphics.GetDisplayTexture();
+        if (display)
         {
-            ImGui::Image(ImGuiRenderer::ToTextureID(display), m_ViewportSize);
+            ImGui::Image(static_cast<ImTextureID>(m_Graphics.GetUiTextureId(display)), m_ViewportSize);
             m_ViewportHovered = ImGui::IsItemHovered();
         }
         else
@@ -777,43 +761,20 @@ namespace Vela
 
         ImDrawList* drawList = ImGui::GetWindowDrawList();
 
-        // Gizmo for the selected entity.
-        const Entity selected = m_Editor.GetSelected();
-        if (selected.IsValid() && !m_Editor.IsPlaying())
+        // Gizmo for the selected entity. It runs before picking so the click that
+        // grabs a handle never also re-selects what is behind the handle.
+        m_Gizmo.Draw(m_Editor, m_Camera.GetRenderView(),
+            GizmoController::Viewport{m_ViewportPosition, m_ViewportSize});
+
+        if (!m_Editor.IsPlaying() && m_ViewportHovered && !m_Looking && !m_Gizmo.IsDragging() && !m_Gizmo.IsOver() &&
+            ImGui::IsMouseClicked(ImGuiMouseButton_Left))
         {
-            ImGuizmo::SetOrthographic(false);
-            ImGuizmo::SetDrawlist(drawList);
-            ImGuizmo::SetRect(m_ViewportPosition.x, m_ViewportPosition.y, m_ViewportSize.x, m_ViewportSize.y);
-
-            const RenderView view = m_Camera.GetRenderView();
-            Matrix4 viewMatrix = view.View;
-            Matrix4 projectionMatrix = view.Projection;
-            Matrix4 transform = m_Editor.GetSelectedWorldTransform();
-
-            ImGuizmo::OPERATION operation = ImGuizmo::TRANSLATE;
-            if (m_Editor.GetGizmoMode() == EditorState::GizmoMode::Rotate)
-                operation = ImGuizmo::ROTATE;
-            else if (m_Editor.GetGizmoMode() == EditorState::GizmoMode::Scale)
-                operation = ImGuizmo::SCALE;
-
-            ImGuizmo::Manipulate(glm::value_ptr(viewMatrix), glm::value_ptr(projectionMatrix), operation,
-                ImGuizmo::LOCAL, glm::value_ptr(transform));
-
-            if (ImGuizmo::IsUsing())
-            {
-                if (!m_GizmoDragging)
-                {
-                    m_GizmoDragging = true;
-                    m_Editor.BeginUndoGroup(std::string("gizmo ") + EditorState::GetGizmoModeName(m_Editor.GetGizmoMode()));
-                }
-
-                m_Editor.SetSelectedWorldTransform(transform);
-            }
-            else if (m_GizmoDragging)
-            {
-                m_GizmoDragging = false;
-                m_Editor.EndUndoGroup();
-            }
+            const ImVec2 mouse = ImGui::GetIO().MousePos;
+            m_Camera.SetViewportSize(static_cast<uint32_t>(m_ViewportSize.x),
+                static_cast<uint32_t>(m_ViewportSize.y));
+            const Ray ray = m_Camera.GetCamera().ScreenPointToRay(
+                Vector2(mouse.x - m_ViewportPosition.x, mouse.y - m_ViewportPosition.y));
+            m_Editor.PickEntity(ray);
         }
 
         // Overlay text.
@@ -938,7 +899,9 @@ namespace Vela
         if (ImGui::BeginPopupModal("About Vela", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
         {
             ImGui::Text("%s %s", EngineName, EngineVersionString);
-            ImGui::TextDisabled("%s", m_Graphics.GetContext().GetDeviceName().c_str());
+            const GraphicsCapabilities& capabilities = m_Graphics.GetCapabilities();
+            ImGui::TextDisabled("%s: %s (%s)", ToString(capabilities.Backend), capabilities.DeviceName.c_str(),
+                capabilities.ApiVersion.c_str());
             ImGui::TextDisabled("Dear ImGui %s, ImGuizmo, Lua 5.4, Jolt Physics", ImGui::GetVersion());
             ImGui::Separator();
             ImGui::TextUnformatted("Everything the editor does is also a VelaCli command:");
@@ -969,6 +932,8 @@ namespace Vela
                 m_Editor.Redo();
             if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_N))
                 m_Editor.NewScene("Untitled");
+            if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_E))
+                ExportGame();
         }
         if (ImGui::IsKeyPressed(ImGuiKey_Delete) && m_Editor.GetSelected().IsValid() && !io.WantTextInput)
             m_Editor.DeleteSelected();
@@ -1006,11 +971,21 @@ namespace Vela
         // viewport image must point at the texture this frame produced.
         Scene& scene = m_Editor.GetScene();
         if (m_Editor.IsPlaying() && scene.GetPrimaryCamera().IsValid())
+        {
             m_Graphics.RenderScene(scene);
+        }
         else
-            m_Graphics.RenderScene(scene, m_Camera.GetRenderView());
+        {
+            RenderView view = m_Camera.GetRenderView();
+            // The ground grid is an editing aid, so it only ever reaches the editor's
+            // own viewport: play mode and exported games render without it.
+            view.ShowGrid = m_ShowGrid;
+            m_Graphics.RenderScene(scene, view);
+        }
 
-        m_Ui.BeginFrame();
+        m_Graphics.BeginUiFrame();
+
+        GizmoController::BeginFrame();
 
         DrawMenuBar();
         DrawToolbar();
@@ -1020,67 +995,28 @@ namespace Vela
         DrawConsole();
         DrawModals();
 
-        m_Ui.EndFrame();
+        m_Graphics.EndUiFrame();
 
-        nvrhi::ITexture* uiTexture = GetUiTexture();
-        nvrhi::IFramebuffer* uiFramebuffer = GetUiFramebuffer();
-        if (uiTexture && uiFramebuffer)
-        {
-            if (m_Options.Headless)
-                m_Graphics.GetCommandList()->clearTextureFloat(uiTexture, nvrhi::AllSubresources,
-                    nvrhi::Color(0.055f, 0.06f, 0.075f, 1.0f));
-            else
-                m_Graphics.ClearSwapchain(Vector4(0.055f, 0.06f, 0.075f, 1.0f));
-
-            m_Ui.Render(m_Graphics.GetCommandList(), uiFramebuffer);
-
-            const bool captureThisFrame = !m_Options.ScreenshotPath.empty() &&
-                (m_Options.Frames == 0 || m_FrameIndex + 1 >= m_Options.Frames);
-            if (captureThisFrame && !m_Options.Headless)
-            {
-                // The swapchain is not readable after present, so copy it inside the frame.
-                if (!m_CaptureTexture)
-                {
-                    const nvrhi::TextureDesc desc = uiTexture->getDesc();
-                    m_CaptureTexture = m_Graphics.CreateRenderTexture(desc.width, desc.height, desc.format);
-                    if (m_CaptureTexture)
-                        m_Ui.ClearTextureCache();
-                }
-
-                if (m_CaptureTexture)
-                {
-                    nvrhi::ICommandList* commandList = m_Graphics.GetCommandList();
-                    commandList->setTextureState(m_CaptureTexture, nvrhi::AllSubresources,
-                        nvrhi::ResourceStates::CopyDest);
-                    commandList->copyTexture(m_CaptureTexture, nvrhi::TextureSlice(), uiTexture, nvrhi::TextureSlice());
-                    commandList->setTextureState(m_CaptureTexture, nvrhi::AllSubresources,
-                        nvrhi::ResourceStates::Common);
-                }
-            }
-            else if (captureThisFrame)
-            {
-                m_CaptureTexture = m_UiTexture;
-            }
-        }
+        const bool captureThisFrame = !m_Options.ScreenshotPath.empty() &&
+            (m_Options.Frames == 0 || m_FrameIndex + 1 >= m_Options.Frames);
+        m_Graphics.RenderUi(captureThisFrame);
 
         m_Graphics.EndFrame();
         ++m_FrameIndex;
     }
 
+
     bool EditorApp::Impl::SaveScreenshot(const std::filesystem::path& path)
     {
-        if (!m_CaptureTexture)
+        const TextureHandle capture = m_Graphics.GetUiCaptureTexture();
+        if (!capture)
         {
             VELA_CORE_ERROR("No frame was captured for the screenshot");
             return false;
         }
 
         m_Graphics.WaitIdle();
-        const bool saved = m_Graphics.SaveTextureToPNG(m_CaptureTexture, path);
-        if (m_Options.Headless)
-            m_CaptureTexture = nullptr;
-
-        return saved;
+        return m_Graphics.SaveTextureToPNG(capture, path);
     }
 
     EditorApp::EditorApp(EditorOptions options)
@@ -1126,7 +1062,7 @@ namespace Vela
                     m_Impl->m_FramebufferWidth = width;
                     m_Impl->m_FramebufferHeight = height;
                     m_Impl->m_Graphics.OnWindowResize(static_cast<uint32_t>(width), static_cast<uint32_t>(height));
-                    m_Impl->m_Ui.ClearTextureCache();
+                    m_Impl->m_Graphics.InvalidateUiTextureCache();
                 }
             }
 

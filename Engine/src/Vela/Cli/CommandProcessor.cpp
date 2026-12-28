@@ -1,5 +1,6 @@
 #include "Vela/Cli/CommandProcessor.h"
 
+#include "Vela/Game/GameExporter.h"
 #include "Vela/Game/PlaySession.h"
 #include "Vela/Scene/ComponentProperties.h"
 
@@ -8,6 +9,7 @@
 #include "Vela/Core/Log.h"
 #include "Vela/Renderer/Camera.h"
 #include "Vela/Renderer/Renderer.h"
+#include "Vela/Scene/ScenePicking.h"
 #include "Vela/Scene/SceneSerializer.h"
 
 #include <algorithm>
@@ -202,6 +204,7 @@ namespace Vela::Cli
   scene validate                          Check that assets referenced by the scene exist
   scene env <key> <value>                 Set environment settings (exposure, skyIntensity, hdri,
                                           shadows, ssao, bloom, fog, tonemap)
+  scene pick <x,y,z> <dx,dy,dz>           Pick the nearest mesh along a ray and print it as JSON
   entity create <name> [position=x,y,z] [parent=<entity>]
   entity list                             Print every entity as JSON
   entity info <entity>                    Print one entity as JSON
@@ -224,6 +227,8 @@ namespace Vela::Cli
   script stop <entity>                    Stop the entity's script
   script run <path>                       Execute a script file once
   simulate <seconds>                      Run scripts and physics for a number of seconds
+  export [output=<dir>] [name=<name>] [width=<px>] [height=<px>]
+                                          Cook the saved scene into a runnable folder
   help
 
 <entity> is an entity name or its UUID. Component types: Transform, MeshRenderer, Camera,
@@ -231,7 +236,10 @@ DirectionalLight, PointLight, RigidBody, BoxCollider, SphereCollider, Script, Au
 AudioListener. Scene and prefab paths resolve against the asset root (Assets/), while screenshot
 paths are plain filesystem paths relative to the working directory.
 physics, script and simulate enter play mode: scripts run and physics steps until the scene is
-replaced with scene new or scene open.)";
+replaced with scene new or scene open.
+export writes the runtime executable, the assets the scene reaches and a game.velaconfig the
+runtime reads when it starts without arguments; the output folder defaults to
+Exports/<scene name> and needs the scene to be saved first.)";
     }
 
     CommandResult CommandProcessor::Execute(std::string_view line)
@@ -265,6 +273,8 @@ replaced with scene new or scene open.)";
             return ExecuteScriptCommand(rest);
         if (verb == "simulate")
             return ExecuteSimulate(rest);
+        if (verb == "export")
+            return ExecuteExport(rest);
 
         return CommandResult::Error("Unknown command '" + arguments[0] + "'. Run 'help' for the command list.");
     }
@@ -318,6 +328,8 @@ replaced with scene new or scene open.)";
             return ExecuteSceneValidate();
         if (subcommand == "env")
             return ExecuteSceneEnvironment(rest);
+        if (subcommand == "pick")
+            return ExecuteScenePick(rest);
 
         return CommandResult::Error("Unknown scene subcommand '" + arguments[0] + "'");
     }
@@ -350,6 +362,34 @@ replaced with scene new or scene open.)";
         m_Dirty = false;
         return CommandResult::Ok("loaded scene '" + m_Scene->GetName() + "' with " +
             std::to_string(m_Scene->GetEntityCount()) + " entities");
+    }
+
+    CommandResult CommandProcessor::ExecuteScenePick(const Arguments& arguments)
+    {
+        if (arguments.size() < 2)
+            return CommandResult::Error("usage: scene pick <x,y,z> <dx,dy,dz>");
+
+        Ray ray;
+        if (!ParseVector3(arguments[0], ray.Origin) || !ParseVector3(arguments[1], ray.Direction))
+            return CommandResult::Error("pick expects an origin and a direction like 0,1,5 0,0,-1");
+
+        if (glm::length2(ray.Direction) < Epsilon)
+            return CommandResult::Error("pick direction must not be zero");
+
+        ray.Direction = glm::normalize(ray.Direction);
+
+        json result;
+        const std::optional<Picking::Hit> hit = Picking::RaycastScene(*m_Scene, ray);
+        result["hit"] = hit.has_value();
+        if (hit)
+        {
+            result["entity"] = m_Scene->GetEntityName(hit->Entity);
+            result["uuid"] = m_Scene->GetEntityUUID(hit->Entity).ToString();
+            result["distance"] = hit->Distance;
+            result["position"] = json::array({hit->Position.x, hit->Position.y, hit->Position.z});
+        }
+
+        return CommandResult::Ok(Json::Serialize(result));
     }
 
     CommandResult CommandProcessor::ExecuteSceneSave(const Arguments& arguments)
@@ -1005,8 +1045,8 @@ replaced with scene new or scene open.)";
             renderer.EndFrame();
         }
 
-        nvrhi::ITexture* display = renderer.GetDisplayTexture();
-        const bool saved = display != nullptr && renderer.SaveTextureToPNG(display, outputPath);
+        const TextureHandle display = renderer.GetDisplayTexture();
+        const bool saved = display && renderer.SaveTextureToPNG(display, outputPath);
         renderer.Shutdown();
 
         if (!rendered)
@@ -1266,6 +1306,51 @@ replaced with scene new or scene open.)";
         result["scripts"] = session.GetScripts().GetInstanceCount();
         result["failedScripts"] = failedScripts;
         return CommandResult::Ok(Json::Serialize(result));
+    }
+
+    CommandResult CommandProcessor::ExecuteExport(const Arguments& arguments)
+    {
+        if (m_ScenePath.empty())
+            return CommandResult::Error("save the scene before exporting; export packages the file on disk");
+
+        GameExportOptions options;
+        options.ScenePath = m_ScenePath;
+
+        std::string output;
+        for (const std::string& argument : arguments)
+        {
+            std::string value;
+            if (TryGetProperty(argument, "output", value))
+                output = value;
+            else if (TryGetProperty(argument, "name", value))
+                options.GameName = value;
+            else if (TryGetProperty(argument, "width", value))
+            {
+                if (!ParseUInt(value, options.WindowWidth))
+                    return CommandResult::Error("width expects a pixel count");
+            }
+            else if (TryGetProperty(argument, "height", value))
+            {
+                if (!ParseUInt(value, options.WindowHeight))
+                    return CommandResult::Error("height expects a pixel count");
+            }
+            else if (output.empty())
+                output = argument;
+            else
+                return CommandResult::Error("unexpected argument '" + argument + "'");
+        }
+
+        if (output.empty())
+            output = "Exports/" + m_Scene->GetName();
+
+        options.OutputDirectory = output;
+
+        const GameExporter exporter;
+        const GameExportResult exportResult = exporter.Export(options);
+        if (!exportResult.Success)
+            return CommandResult::Error("export failed: " + exportResult.Message);
+
+        return CommandResult::Ok(exportResult.Message);
     }
 
     // -------------------------------------------------------------------------

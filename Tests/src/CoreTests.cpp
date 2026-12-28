@@ -6,6 +6,8 @@
 #include "Vela/Core/UUID.h"
 #include "Vela/Math/Math.h"
 
+#include <fstream>
+#include <iterator>
 #include <unordered_set>
 
 using namespace Vela;
@@ -151,6 +153,34 @@ VELA_TEST(Core, LogLevelFiltering)
 
     VELA_REQUIRE_EQ(capture.GetMessages().size(), 1u);
     VELA_EXPECT_TRUE(capture.Contains("visible message"));
+}
+
+VELA_TEST(Core, LogFileFlushesErrorsImmediately)
+{
+    // A crash must not swallow the diagnostics, so errors reach the file before
+    // Log::Shutdown flushes the stream.
+    const LogLevel previousLevel = Log::GetLevel();
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "VelaLogFileTest.log";
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+
+    Log::Shutdown();
+    Log::Init(path);
+    Log::SetLevel(LogLevel::Trace);
+
+    VELA_CORE_ERROR("error reaches the file %d", 7);
+
+    std::ifstream file(path, std::ios::binary);
+    const std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    file.close();
+
+    VELA_EXPECT_TRUE(content.find("Vela engine log") != std::string::npos);
+    VELA_EXPECT_TRUE(content.find("error reaches the file 7") != std::string::npos);
+
+    Log::Shutdown();
+    Log::Init();
+    Log::SetLevel(previousLevel);
+    std::filesystem::remove(path, ec);
 }
 
 VELA_TEST(Math, TransformMatrixRoundTrip)

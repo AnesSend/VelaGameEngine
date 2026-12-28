@@ -204,7 +204,18 @@ namespace Vela
         for (uint32_t i = 0; i < glfwExtensionCount; ++i)
         {
             if (HasExtension(availableExtensions, glfwExtensions[i]))
+            {
                 m_InstanceExtensions.push_back(glfwExtensions[i]);
+            }
+            else
+            {
+                // A missing surface extension only shows up much later as an opaque
+                // surface creation failure, so report it where it happens.
+                VELA_CORE_ERROR("Required Vulkan instance extension '%s' is not available; "
+                                "the installed Vulkan loader or driver is incomplete",
+                    glfwExtensions[i]);
+                return false;
+            }
         }
 
         if (HasExtension(availableExtensions, VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME))
@@ -218,7 +229,24 @@ namespace Vela
         applicationInfo.applicationVersion = VK_MAKE_VERSION(EngineVersionMajor, EngineVersionMinor, EngineVersionPatch);
         applicationInfo.pEngineName = "Vela";
         applicationInfo.engineVersion = VK_MAKE_VERSION(EngineVersionMajor, EngineVersionMinor, EngineVersionPatch);
-        applicationInfo.apiVersion = VK_API_VERSION_1_3;
+        // Request the highest API version both the loader and this build know about:
+        // asking for more than the loader supports makes vkCreateInstance fail with
+        // VK_ERROR_INCOMPATIBLE_DRIVER on machines with an older vulkan-1.dll.
+        uint32_t loaderVersion = VK_API_VERSION_1_0;
+        if (auto enumerateInstanceVersion =
+                reinterpret_cast<PFN_vkEnumerateInstanceVersion>(vkGetInstanceProcAddr(nullptr,
+                    "vkEnumerateInstanceVersion")))
+        {
+            if (enumerateInstanceVersion(&loaderVersion) != VK_SUCCESS)
+                loaderVersion = VK_API_VERSION_1_0;
+        }
+
+        const uint32_t requestedVersion = std::min(loaderVersion, VK_API_VERSION_1_3);
+        applicationInfo.apiVersion = requestedVersion;
+        VELA_CORE_INFO("Vulkan loader API version %u.%u.%u, requesting %u.%u.%u",
+            VK_API_VERSION_MAJOR(loaderVersion), VK_API_VERSION_MINOR(loaderVersion),
+            VK_API_VERSION_PATCH(loaderVersion), VK_API_VERSION_MAJOR(requestedVersion),
+            VK_API_VERSION_MINOR(requestedVersion), VK_API_VERSION_PATCH(requestedVersion));
 
         m_ValidationEnabled = false;
         std::vector<const char*> layers;

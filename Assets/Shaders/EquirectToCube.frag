@@ -33,7 +33,7 @@ vec2 DirectionToEquirect(vec3 direction)
 
 void main()
 {
-    vec2 faceUV = vec2(v_TexCoord.x, 1.0 - v_TexCoord.y);
+    vec2 faceUV = v_TexCoord;
     vec3 direction = CubeDirection(int(u_Push.u_Params.x + 0.5), faceUV);
     o_Color = vec4(texture(sampler2D(u_Equirect, u_Sampler), DirectionToEquirect(direction)).rgb, 1.0);
 }

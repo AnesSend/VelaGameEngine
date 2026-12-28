@@ -247,7 +247,12 @@ namespace Vela
             std::lock_guard lock(state.Mutex);
             colorize = state.Colorize;
             if (state.File.is_open())
+            {
                 state.File << plain << '\n';
+                // Errors must survive a crash, so the diagnostics reach the log file.
+                if (level >= LogLevel::Warn)
+                    state.File.flush();
+            }
             sinks = state.Sinks;
         }
 
