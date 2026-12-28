@@ -110,6 +110,53 @@ jobs:
           print("windowed editor ok:", shot.stat().st_size, "byte render")
           PY
 
+      # The OpenGL backend is the fallback for machines without a Vulkan driver, so it
+      # gets the same treatment: the whole suite, the showcase and the editor, under a
+      # virtual display because OpenGL always needs a real context.
+      - name: Unit tests on the OpenGL backend
+        run: |
+          cd build/bin
+          xvfb-run -a -s "-screen 0 1600x900x24" env VELA_BACKEND=opengl ./VelaTests --verbose
+
+      - name: Play the showcase on the OpenGL backend
+        run: |
+          cd build/bin
+          xvfb-run -a -s "-screen 0 1600x900x24" ./VelaPlayer Scenes/EngineShowcase.velascene \
+            --backend opengl --headless --frames 90 --screenshot TestOutput/ci-showcase-opengl.png \
+            > run-opengl.json
+          cat run-opengl.json
+          python3 - <<'PY'
+          import json, pathlib, sys
+          text = pathlib.Path("run-opengl.json").read_text()
+          summary = json.loads(text[text.index("{"): text.rindex("}") + 1])
+          assert summary["rendered"], "the OpenGL runtime did not render"
+          assert summary["failedScripts"] == 0, summary
+          shot = pathlib.Path(summary["screenshot"])
+          assert shot.stat().st_size > 10_000, "screenshot looks empty"
+          print("opengl runtime ok:", summary["entities"], "entities")
+          PY
+
+      - name: Render the editor with the OpenGL backend
+        run: |
+          cd build/bin
+          xvfb-run -a -s "-screen 0 1600x900x24" ./VelaEditor --backend opengl \
+            --scene Scenes/EngineShowcase.velascene --frames 10 --select Mover \
+            --screenshot TestOutput/ci-editor-opengl.png 2>&1 | tee opengl.log
+          python3 - <<'PY'
+          import pathlib, sys
+          log = pathlib.Path("opengl.log").read_text()
+          errors = [line for line in log.splitlines() if "[ERROR]" in line]
+          if errors:
+              print("\n".join(errors))
+              sys.exit("the OpenGL editor logged errors")
+          if "ImGui" not in log or "OpenGL" not in log:
+              sys.exit("the OpenGL editor never created its UI")
+          shot = pathlib.Path("TestOutput/ci-editor-opengl.png")
+          if not shot.is_file() or shot.stat().st_size < 10_000:
+              sys.exit("the OpenGL editor render looks empty")
+          print("opengl editor ok:", shot.stat().st_size, "byte render")
+          PY
+
       - name: Upload rendered images
         if: always()
         uses: actions/upload-artifact@v4
@@ -118,6 +165,8 @@ jobs:
           path: |
             build/bin/TestOutput/*.png
             build/bin/windowed.log
+            build/bin/opengl.log
+            build/bin/run-opengl.json
             build/bin/VelaEditor.log
           if-no-files-found: ignore
 

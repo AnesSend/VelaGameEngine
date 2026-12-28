@@ -23,6 +23,7 @@ target_link_libraries(Vela
         vela_single_header
         json::json
         vela_imgui
+        glad::glad
         Threads::Threads
         ${CMAKE_DL_LIBS}
 )

@@ -18,6 +18,11 @@ function(vela_add_shader_target target)
         "${VELA_ASSETS_SOURCE_DIR}/Shaders/*.comp"
         "${VELA_ASSETS_SOURCE_DIR}/Shaders/*.geom")
 
+    # Shaders/GL holds the OpenGL sources: the GL backend compiles GLSL 4.00 text at
+    # runtime (the Intel Ivy Bridge driver has no SPIR-V), so they are staged as
+    # assets but must not go through glslangValidator.
+    list(FILTER shader_sources EXCLUDE REGEX "/Shaders/GL/")
+
     set(spirv_outputs "")
     foreach(shader ${shader_sources})
         file(RELATIVE_PATH relative "${VELA_ASSETS_SOURCE_DIR}/Shaders" "${shader}")

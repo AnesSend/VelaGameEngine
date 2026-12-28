@@ -2,6 +2,7 @@
 
 #include "Vela/Core/FileSystem.h"
 #include "Vela/Renderer/Camera.h"
+#include "Vela/Renderer/Frustum.h"
 #include "Vela/Renderer/Renderer.h"
 #include "Vela/Scene/Components.h"
 #include "Vela/Scene/Scene.h"
@@ -314,4 +315,277 @@ VELA_TEST(Renderer, BackendNamesAreStable)
     VELA_EXPECT_STREQ(ToString(BackendKind::Vulkan), "Vulkan");
     VELA_EXPECT_STREQ(ToString(BackendKind::OpenGL), "OpenGL");
     VELA_EXPECT_STREQ(ToString(BackendKind::Auto), "Auto");
+}
+
+VELA_TEST(Renderer, OpenGLBackendRendersOffscreen)
+{
+    RendererSpec spec;
+    spec.Headless = true;
+    spec.Width = 48;
+    spec.Height = 32;
+    spec.Backend = BackendKind::OpenGL;
+
+    Renderer renderer;
+    if (!renderer.Init(spec))
+    {
+        // OpenGL needs a real context even when nothing is presented, and CI images
+        // without a windowing system cannot create one. The suite still covers the
+        // backend when it runs under a virtual display.
+        std::printf("  (skipped: no OpenGL context available)\n");
+        return;
+    }
+
+    VELA_EXPECT_EQ(renderer.GetBackendKind(), BackendKind::OpenGL);
+
+    const GraphicsCapabilities& capabilities = renderer.GetCapabilities();
+    VELA_EXPECT_EQ(capabilities.Backend, BackendKind::OpenGL);
+    VELA_EXPECT_FALSE(capabilities.DeviceName.empty());
+    VELA_EXPECT_FALSE(capabilities.ApiVersion.empty());
+    VELA_EXPECT_EQ(capabilities.ShadowMapResolution, 1024u);
+    VELA_EXPECT_FALSE(DescribeCapabilities(capabilities).empty());
+
+    VELA_REQUIRE(renderer.BeginFrame());
+    renderer.ClearToColor(Vector4(0.2f, 0.4f, 0.6f, 1.0f));
+    renderer.EndFrame();
+
+    const TextureHandle display = renderer.GetDisplayTexture();
+    VELA_REQUIRE(display);
+    VELA_EXPECT_EQ(renderer.GetDisplayWidth(), 48u);
+    VELA_EXPECT_EQ(renderer.GetDisplayHeight(), 32u);
+
+    std::vector<uint8_t> pixels;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    VELA_REQUIRE(renderer.ReadbackTexture(display, pixels, width, height));
+    VELA_EXPECT_EQ(width, 48u);
+    VELA_EXPECT_EQ(height, 32u);
+
+    VELA_EXPECT_NEAR(pixels[0], 0.2f * 255.0f, 2.0f);
+    VELA_EXPECT_NEAR(pixels[1], 0.4f * 255.0f, 2.0f);
+    VELA_EXPECT_NEAR(pixels[2], 0.6f * 255.0f, 2.0f);
+    VELA_EXPECT_EQ(pixels[3], 255u);
+
+    renderer.Shutdown();
+}
+
+VELA_TEST(Renderer, OpenGLSavesAScreenshot)
+{
+    RendererSpec spec;
+    spec.Headless = true;
+    spec.Width = 40;
+    spec.Height = 24;
+    spec.Backend = BackendKind::OpenGL;
+
+    Renderer renderer;
+    if (!renderer.Init(spec))
+    {
+        std::printf("  (skipped: no OpenGL context available)\n");
+        return;
+    }
+
+    VELA_REQUIRE(renderer.BeginFrame());
+    renderer.ClearToColor(Vector4(0.5f, 0.25f, 0.75f, 1.0f));
+    renderer.EndFrame();
+
+    const std::filesystem::path output = std::filesystem::path("TestOutput") / "OpenGLClear.png";
+    VELA_EXPECT_TRUE(renderer.SaveTextureToPNG(renderer.GetDisplayTexture(), output));
+    VELA_EXPECT_TRUE(FileSystem::Exists(output));
+
+    renderer.Shutdown();
+}
+
+namespace
+{
+    // A scene with a lit box over a plane, used by the backend comparison tests.
+    void BuildLitBoxScene(Scene& scene)
+    {
+        scene.GetEnvironment().HDRIPath = "HDRI/Sky.hdr";
+        scene.GetEnvironment().EnableShadows = true;
+        scene.GetEnvironment().EnableSSAO = false;
+        scene.GetEnvironment().EnableBloom = false;
+
+        CreateCameraEntity(scene, Vector3(0.0f, 1.2f, 4.0f), Vector3(-12.0f, 0.0f, 0.0f));
+        CreateDirectionalLight(scene);
+
+        Entity cube = scene.CreateEntity("Cube");
+        auto& meshRenderer = scene.AddComponent<MeshRendererComponent>(cube);
+        meshRenderer.MeshPath = "Models/Cube.gltf";
+        meshRenderer.MaterialPath = "Materials/Checker.velamat";
+
+        Entity ground = scene.CreateEntity("Ground");
+        auto& groundRenderer = scene.AddComponent<MeshRendererComponent>(ground);
+        groundRenderer.MeshPath = "Models/Plane.gltf";
+        groundRenderer.MaterialPath = "Materials/RedMetal.velamat";
+        auto& groundTransform = scene.GetComponent<TransformComponent>(ground);
+        groundTransform.Local.Translation = Vector3(0.0f, -1.0f, 0.0f);
+        groundTransform.Local.Scale = Vector3(6.0f, 1.0f, 6.0f);
+    }
+
+    // Renders one frame on the requested backend and returns false when that backend
+    // cannot start on this machine, so the caller can skip instead of failing.
+    bool RenderSceneToPixels(Scene& scene, BackendKind backend, std::vector<uint8_t>& pixels,
+        uint32_t width, uint32_t height)
+    {
+        Renderer renderer;
+        if (!renderer.Init(RendererSpec{ .Backend = backend, .Headless = true, .Width = width, .Height = height }))
+            return false;
+
+        if (renderer.GetBackendKind() != backend)
+        {
+            renderer.Shutdown();
+            return false;
+        }
+
+        const bool rendered = renderer.BeginFrame();
+        if (rendered)
+        {
+            renderer.RenderScene(scene);
+            renderer.EndFrame();
+        }
+
+        const bool read = rendered && renderer.ReadbackTexture(renderer.GetDisplayTexture(), pixels, width, height);
+        renderer.Shutdown();
+        return read;
+    }
+
+    double MeanAbsoluteDifference(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b)
+    {
+        if (a.size() != b.size() || a.empty())
+            return 0.0;
+
+        double total = 0.0;
+        size_t samples = 0;
+        for (size_t i = 0; i < a.size(); i += 4)
+        {
+            for (size_t channel = 0; channel < 3; ++channel)
+            {
+                total += std::abs(static_cast<double>(a[i + channel]) - static_cast<double>(b[i + channel]));
+                samples++;
+            }
+        }
+        return samples > 0 ? total / static_cast<double>(samples) : 0.0;
+    }
+
+    double MeanLuminance(const std::vector<uint8_t>& pixels)
+    {
+        double total = 0.0;
+        size_t samples = 0;
+        for (size_t i = 0; i < pixels.size(); i += 4)
+        {
+            total += 0.2126 * pixels[i] + 0.7152 * pixels[i + 1] + 0.0722 * pixels[i + 2];
+            samples++;
+        }
+        return samples > 0 ? total / static_cast<double>(samples) : 0.0;
+    }
+}
+
+VELA_TEST(Renderer, OpenGLShadowsAndIblAffectTheImage)
+{
+    RendererSpec spec;
+    spec.Headless = true;
+    spec.Width = 96;
+    spec.Height = 72;
+    spec.Backend = BackendKind::OpenGL;
+
+    Renderer renderer;
+    if (!renderer.Init(spec))
+    {
+        std::printf("  (skipped: no OpenGL context available)\n");
+        return;
+    }
+
+    Scene scene("OpenGLFeatures");
+    BuildLitBoxScene(scene);
+
+    auto capture = [&](std::vector<uint8_t>& pixels)
+    {
+        VELA_REQUIRE(renderer.BeginFrame());
+        renderer.RenderScene(scene);
+        renderer.EndFrame();
+
+        uint32_t width = 0;
+        uint32_t height = 0;
+        VELA_REQUIRE(renderer.ReadbackTexture(renderer.GetDisplayTexture(), pixels, width, height));
+        VELA_REQUIRE_EQ(width, 96u);
+        VELA_REQUIRE_EQ(height, 72u);
+    };
+
+    // Each stage switches one feature off and must visibly change what is drawn,
+    // otherwise the feature is wired up but doing nothing.
+    std::vector<uint8_t> withEverything;
+    capture(withEverything);
+    VELA_EXPECT_TRUE(MeanLuminance(withEverything) > 8.0);
+
+    scene.GetEnvironment().EnableShadows = false;
+    std::vector<uint8_t> withoutShadows;
+    capture(withoutShadows);
+    std::printf("  luminance: all %.2f, no shadows %.2f, MAD %.2f\n", MeanLuminance(withEverything),
+        MeanLuminance(withoutShadows), MeanAbsoluteDifference(withEverything, withoutShadows));
+    VELA_EXPECT_TRUE(MeanAbsoluteDifference(withEverything, withoutShadows) > 1.0);
+
+    scene.GetEnvironment().HDRIPath.clear();
+    std::vector<uint8_t> withoutEnvironment;
+    capture(withoutEnvironment);
+    std::printf("  no environment: luminance %.2f, MAD %.2f\n", MeanLuminance(withoutEnvironment),
+        MeanAbsoluteDifference(withoutShadows, withoutEnvironment));
+    VELA_EXPECT_TRUE(MeanAbsoluteDifference(withoutShadows, withoutEnvironment) > 2.0);
+    VELA_EXPECT_TRUE(MeanLuminance(withoutEnvironment) < MeanLuminance(withoutShadows));
+
+    renderer.Shutdown();
+}
+
+VELA_TEST(Renderer, OpenGLAndVulkanRenderTheSameScene)
+{
+    Scene scene("Parity");
+    BuildLitBoxScene(scene);
+
+    std::vector<uint8_t> vulkanPixels;
+    if (!RenderSceneToPixels(scene, BackendKind::Vulkan, vulkanPixels, 96, 72))
+    {
+        std::printf("  (skipped: no Vulkan device available)\n");
+        return;
+    }
+
+    std::vector<uint8_t> openglPixels;
+    if (!RenderSceneToPixels(scene, BackendKind::OpenGL, openglPixels, 96, 72))
+    {
+        std::printf("  (skipped: no OpenGL context available)\n");
+        return;
+    }
+
+    VELA_REQUIRE_EQ(vulkanPixels.size(), openglPixels.size());
+
+    // The backends share the shaders, the IBL generation and the clip-space bias, so the
+    // two images have to look like the same picture. Shadows (cascades against one map)
+    // and the missing SSAO differ per pixel, so the check is on the average instead.
+    const double difference = MeanAbsoluteDifference(vulkanPixels, openglPixels);
+    std::printf("  mean absolute difference between backends: %.2f\n", difference);
+    VELA_EXPECT_TRUE(difference < 24.0);
+}
+
+VELA_TEST(Renderer, FrustumCullsBoundsBehindTheCamera)
+{
+    Camera camera;
+    camera.SetPerspective(60.0f, 0.1f, 100.0f);
+    camera.SetPosition(Vector3(0.0f, 0.0f, 0.0f));
+    camera.SetViewportSize(128, 128);
+
+    const Frustum frustum = Frustum::FromViewProjection(camera.GetViewProjectionMatrix());
+
+    Bounds inFront;
+    inFront.Min = Vector3(-0.5f, -0.5f, -6.0f);
+    inFront.Max = Vector3(0.5f, 0.5f, -5.0f);
+    VELA_EXPECT_TRUE(frustum.Intersects(inFront));
+
+    Bounds behind;
+    behind.Min = Vector3(-0.5f, -0.5f, 5.0f);
+    behind.Max = Vector3(0.5f, 0.5f, 6.0f);
+    VELA_EXPECT_FALSE(frustum.Intersects(behind));
+
+    Bounds farToTheSide;
+    farToTheSide.Min = Vector3(400.0f, -0.5f, -6.0f);
+    farToTheSide.Max = Vector3(401.0f, 0.5f, -5.0f);
+    VELA_EXPECT_FALSE(frustum.Intersects(farToTheSide));
+
+    VELA_EXPECT_TRUE(frustum.Intersects(Bounds()));
 }

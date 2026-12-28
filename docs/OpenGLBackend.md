@@ -41,10 +41,10 @@ Available and used:
 
 - Vertex array objects, uniform buffer objects, sampler objects (3.0-3.3, core in 4.0)
 - Explicit vertex attribute locations (`layout(location = n) in`) and fragment outputs
-- Depth textures, `sampler2DShadow`, 3D/cube textures, cube map arrays
-- `RGBA16F` colour-renderable framebuffers (HDR pipeline) and `GL_FRAMEBUFFER_SRGB`
-- Instanced rendering, `glDrawElementsBaseVertex`, transform feedback (unused)
-- Multiple render targets (the prepass writes world normal + position)
+- Depth textures, `sampler2D`, cube textures, `textureLod` on cube maps
+- `RGBA16F` colour-renderable framebuffers for the HDR pass, `RGBA8` for the LDR pass
+- Instanced rendering, transform feedback (unused)
+- Multiple render targets (available, unused: the backend has no G-buffer prepass)
 
 Deliberately not used, because it is missing on Windows' 4.0 driver:
 
@@ -71,7 +71,7 @@ outside those folders touches a graphics API.
 | --- | --- | --- |
 | Shader artifact | SPIR-V built by `glslangValidator`, `#version 460` with `set=`/`push_constant` | GLSL 4.00 text compiled at runtime |
 | Resource binding | descriptor sets, binding layouts | UBO binding points, texture units |
-| Small per-draw constants | push constants | UBO (`PerObject`) |
+| Small per-draw constants | push constants | plain uniforms (`u_Model`, `u_NormalMatrix`) |
 | Surface | `VK_KHR_swapchain`, acquire/present semaphores | default framebuffer, `glfwSwapBuffers` |
 | Render targets | render passes + framebuffers | FBOs |
 | Synchronisation | explicit image layouts, barriers, timeline semaphores | implicit, driver tracked |
@@ -96,10 +96,14 @@ OpenGL backend ships its own GLSL 4.00 sources under `Assets/Shaders/GL`. The sh
 | Transparent sorting | yes | yes |
 | SSAO | yes | **off** (reported at startup) |
 | Bloom | yes | **off** (reported at startup) |
-| MSAA | off | off (available behind a flag) |
+| MSAA | off | off (reported as unavailable) |
 | Editor UI (Dear ImGui) | NVRHI backend | OpenGL 3.3 backend |
 | Screenshots / readback | yes | yes |
 | Headless rendering | offscreen textures | hidden window + FBO |
+
+`RendererStats` (draw calls, triangles, point lights) counts the same passes on both
+backends: the shadow pass and the fullscreen passes are excluded, so the editor HUD shows
+the same numbers whichever backend renders the scene.
 
 Advanced features that are unavailable are reported at startup, not silently skipped:
 
@@ -109,11 +113,29 @@ Advanced features that are unavailable are reported at startup, not silently ski
 [WARN] [RENDER] Bloom is not available on the OpenGL backend
 ```
 
+## What still differs from the Vulkan backend
+
+- **Environment.** Both backends build the environment cube from the same HDR file and
+  agree on it: `Renderer.OpenGLAndVulkanRenderTheSameScene` compares the two frames and the
+  remaining difference comes from the missing SSAO and bloom only. (An earlier Vulkan
+  defect generated a vertically mirrored cube, because `Fullscreen.vert` already flips v
+  for Vulkan clip space and the IBL shaders flipped it a second time. Fixed in
+  `EquirectToCube.frag`, `Irradiance.frag` and `Prefilter.frag`.)
+- **Shadows.** Three cascades at 2048 with PCF on Vulkan against one fitted cascade at
+  1024 with a 3x3 kernel here. Shadowed pixels look softer on Vulkan.
+- **Post processing.** No SSAO and no bloom, so contact shadows and highlights that bloom
+  on Vulkan are absent. Everything else in the HDR pipeline (exposure, ACES, gamma) is
+  shared.
+
 ## Validation status
 
-- CI renders both backends headless on Mesa `llvmpipe` (OpenGL 4.5) on Linux, and runs the
-  editor windowed with validation on both. That proves the code path works, not that it
-  works on Ivy Bridge.
+- CI runs the whole test suite twice on Linux: once on Vulkan (lavapipe) and once on
+  OpenGL (Mesa `llvmpipe`, OpenGL 4.5) under `xvfb-run`, then renders the showcase and the
+  editor with both backends. That proves the code path works, not that it works on Ivy
+  Bridge.
+- `Renderer.OpenGLBackendRendersOffscreen` and `Renderer.OpenGLSavesAScreenshot` skip
+  themselves when no GL context can be created, so a machine without a display still gets
+  a green suite; CI runs them under a virtual display.
 - **Intel HD Graphics 4000 compatibility is unverified until the engine has been run on
   that hardware.** Do not advertise it before then. `VelaEditor --backend opengl
   --log editor.log` is the command to run on such a machine; the log records the GL
@@ -121,3 +143,20 @@ Advanced features that are unavailable are reported at startup, not silently ski
   disabled.
 - The OpenGL backend logs the driver and version it found on every start, so a bug report
   from old hardware is diagnosable without a debugger.
+
+## Driver notes
+
+Four driver behaviours shaped the backend and are worth knowing before touching it:
+
+- **Sampler units follow the declaration order.** Mesa `llvmpipe` resolves a sampler to the
+  unit of its declaration index and ignores the value assigned with `glUniform1i`, so
+  `Assets/Shaders/GL/PBR.frag` declares its samplers in texture-unit order (all `sampler2D`
+  first, the two cube samplers last) and `OpenGLRenderer.cpp` numbers the units to match.
+- **The last declared sampler loses its unit.** The same driver reads nothing through the
+  sampler declared last, so `PBR.frag` keeps a sacrificial `u_Reserved` sampler at the end,
+  sampled only on a branch that never runs (`u_SkyParams.w < 0.0`).
+- **A material texture without mip levels samples as zero.** `m_MaterialSampler` uses
+  `GL_LINEAR_MIPMAP_LINEAR`, so the 1x1 default textures are created with a mip chain.
+- **Orientation.** The scene target is written top-down by `GL/Tonemap.frag`, ImGui writes
+  bottom-up, and the UI capture pass flips while blitting, so screenshots and the editor
+  preview share one row order.

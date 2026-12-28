@@ -68,3 +68,19 @@
   Dear ImGui 1.93 pumps `drawData->Textures` inside `Render`, and the scene must be rendered before
   `ImGui::BeginFrame()` so the viewport image points at a live texture.
 
+- OpenGL backend (`OpenGLRenderer`, llvmpipe on CI): sampler units must match the
+  *declaration order* in the shader (all `sampler2D` first, cubes last); llvmpipe ignores
+  `glUniform1i` for sampler units. Worse, it drops the unit of the **last declared sampler**
+  (that sampler reads nothing => 0). `GL/PBR.frag` therefore declares a sacrificial
+  `u_Reserved` last, sampled only on the never-taken `u_SkyParams.w < 0.0` path.
+  Symptom of getting this wrong: shadow map samples 0 => shadow term 0 => directional light
+  invisible while `glReadPixels` of the same map shows correct depths.
+- `m_MaterialSampler` uses `GL_LINEAR_MIPMAP_LINEAR`: any material texture without mip levels
+  is incomplete and samples as 0 (default 1x1 white/black/flat-normal must be created with
+  mipmaps). Symptom: untextured materials lose roughness/AO.
+- Do NOT flip rows in `ReadbackFramebuffer`: `GL/Tonemap.frag` already writes the LDR target
+  top-down (it samples the bottom-up HDR target flipped). Flipping twice mirrors the scene.
+- Open issue: OpenGL renders ~35 units brighter per channel than Vulkan (sky included), so the
+  backend parity test sits at MAD ~26 against a 24 tolerance. Suspect the GL IBL generation
+  (equirect->cube / irradiance / prefilter) rather than the PBR math - the two PBR shader
+  bodies are otherwise identical.

@@ -4,6 +4,7 @@
 
 #include "Vela/Core/Log.h"
 #include "Vela/Core/Version.h"
+#include "Vela/Renderer/OpenGLRenderer.h"
 #include "Vela/Renderer/VulkanRenderer.h"
 
 #include <GLFW/glfw3.h>
@@ -40,8 +41,7 @@ namespace Vela
                 case BackendKind::Vulkan:
                     return CreateScope<VulkanRenderer>();
                 case BackendKind::OpenGL:
-                    // Added by the OpenGL backend milestone.
-                    break;
+                    return CreateScope<OpenGLRenderer>();
                 case BackendKind::Auto:
                     break;
             }
