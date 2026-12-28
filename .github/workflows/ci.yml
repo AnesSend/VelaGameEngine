@@ -125,15 +125,16 @@ jobs:
               Get-ChildItem "$mesaDir\x64" -Include "vulkan_lvp.dll","lvp_icd.x86_64.json" -Recurse | ForEach-Object {
                 Copy-Item $_.FullName -Destination $lvpDir -Force
               }
-              $launcher = @"
-          @echo off
-          setlocal
-          set "DIR=%~dp0"
-          set "VK_DRIVER_FILES=%DIR%lavapipe\lvp_icd.x86_64.json"
-          set "VK_ICD_FILENAMES=%DIR%lavapipe\lvp_icd.x86_64.json"
-          "%DIR%VelaEditor.exe" %*
-          "@
-              $launcher | Out-File -FilePath "$out/Launch VelaEditor (Software).cmd" -Encoding ascii
+              $launcherLines = @(
+                '@echo off',
+                'setlocal',
+                'set "DIR=%~dp0"',
+                'set "VK_DRIVER_FILES=%DIR%lavapipe\lvp_icd.x86_64.json"',
+                'set "VK_ICD_FILENAMES=%DIR%lavapipe\lvp_icd.x86_64.json"',
+                'set "VK_ADD_DRIVER_FILES=%DIR%lavapipe\lvp_icd.x86_64.json"',
+                '"%DIR%VelaEditor.exe" %*'
+              )
+              [System.IO.File]::WriteAllLines("$out\Launch VelaEditor (Software).cmd", $launcherLines, [System.Text.Encoding]::ASCII)
             }
           } catch {
             Write-Warning "Could not bundle Mesa Lavapipe: $_"
