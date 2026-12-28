@@ -381,6 +381,7 @@ namespace Vela
             {&m_PbrShader, "Shaders/GL/PBR.vert", "Shaders/GL/PBR.frag"},
             {&m_ShadowShader, "Shaders/GL/Shadow.vert", "Shaders/GL/Depth.frag"},
             {&m_SkyShader, "Shaders/GL/Skybox.vert", "Shaders/GL/Skybox.frag"},
+            {&m_GridShader, "Shaders/GL/Grid.vert", "Shaders/GL/Grid.frag"},
             {&m_TonemapShader, "Shaders/GL/Tonemap.vert", "Shaders/GL/Tonemap.frag"},
             {&m_EquirectShader, "Shaders/GL/Fullscreen.vert", "Shaders/GL/EquirectToCube.frag"},
             {&m_IrradianceShader, "Shaders/GL/Fullscreen.vert", "Shaders/GL/Irradiance.frag"},
@@ -1096,6 +1097,8 @@ namespace Vela
         glViewport(0, 0, static_cast<GLsizei>(m_ViewportWidth), static_cast<GLsizei>(m_ViewportHeight));
 
         RenderSkyPass();
+        if (view.ShowGrid)
+            RenderGridPass();
         DrawItems(m_OpaqueItems, false);
         DrawItems(m_TransparentItems, true);
         RenderTonemapPass();
@@ -1174,6 +1177,27 @@ namespace Vela
         glBindVertexArray(m_EmptyVertexArray);
         glDrawArrays(GL_TRIANGLES, 0, 3);
 
+        glEnable(GL_DEPTH_TEST);
+        glDepthMask(GL_TRUE);
+        glEnable(GL_CULL_FACE);
+    }
+
+    void OpenGLRenderer::RenderGridPass()
+    {
+        // Same idea as the Vulkan pass: a fullscreen triangle that reconstructs the
+        // ground plane per pixel, blended over the sky before any geometry is drawn.
+        glDisable(GL_DEPTH_TEST);
+        glDepthMask(GL_FALSE);
+        glDisable(GL_CULL_FACE);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+        m_GridShader.Bind();
+        glBindBufferBase(GL_UNIFORM_BUFFER, FrameUniformBinding, m_FrameUniformBuffer);
+        glBindVertexArray(m_EmptyVertexArray);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+
+        glDisable(GL_BLEND);
         glEnable(GL_DEPTH_TEST);
         glDepthMask(GL_TRUE);
         glEnable(GL_CULL_FACE);

@@ -20,7 +20,8 @@ cannot do.
 | --- | --- |
 | `Editor/src/Editor/EditorApp.cpp` | Window, frame loop, panels, input, screenshots |
 | `Engine/src/Vela/Editor/EditorState.cpp` | Scene, selection, undo/redo, play mode, console |
-| `Engine/src/Vela/Editor/EditorCamera.cpp` | Orbit camera, produces the viewport `RenderView` |
+| `Engine/src/Vela/Editor/EditorCamera.cpp` | Free-fly camera, produces the viewport `RenderView` |
+| `Editor/src/Editor/GizmoController.cpp` | ImGuizmo handles, drag state, one undo step per drag |
 | `Engine/src/Vela/ImGui/ImGuiRenderer.cpp` | Dear ImGui context, atlas upload, pipeline, draw replay |
 | `Assets/Shaders/ImGui.vert/.frag` | UI shader; the projection comes in as a push constant |
 
@@ -70,9 +71,21 @@ frame, which keeps the frame loop free of a second layout pass.
 
 ## Keyboard
 
-`Ctrl+S` save, `Ctrl+Z`/`Ctrl+Y` undo/redo, `Ctrl+N` new scene, `Del` delete selection,
-`Space` toggle play, `F` frame selection, right drag orbit, middle (or shift+right) pan, wheel dolly,
-`WASD`/`QE` fly. Guard shortcuts with `!io.WantTextInput`.
+`Ctrl+S` save, `Ctrl+Z`/`Ctrl+Y` undo/redo, `Ctrl+N` new scene, `Ctrl+G` toggle the ground grid,
+`Del` delete selection, `Space` toggle play, `F` frame selection, right **hold** to look (cursor is
+captured while held), middle drag pan, wheel dolly, `WASD`/`QE` fly, `Shift` boosts the fly speed.
+Guard shortcuts with `!io.WantTextInput`.
+
+## The viewport camera and the gizmo
+
+- `EditorCamera` is a first person camera, not an orbit rig: yaw/pitch is all the orientation state.
+  `Look` rotates in place, `Fly` moves along the horizontal forward vector so walking never dips,
+  `Focus` backs off along the current view direction. Add new input to `EditorApp::UpdateCameraInput`
+  and keep camera motion out of the way while `m_Gizmo.IsDragging()`.
+- All ImGuizmo calls live in `GizmoController`. It draws before picking, reports `IsOver()` (latched)
+  so a click on a handle never re-picks the scene, and wraps a drag in one undo group.
+  `GizmoController::BeginFrame()` must run once per frame: it is the only thing that clears
+  ImGuizmo's sticky hover flag. `Tests/src/GizmoTests.cpp` fails if you drop it.
 
 ## Backend rules that break the UI
 
@@ -93,6 +106,7 @@ These cost real debugging time; do not "simplify" them away.
 
 ## Testing
 
-`Tests/src/EditorTests.cpp` covers `EditorState` and `EditorCamera` directly, and
+`Tests/src/EditorTests.cpp` covers `EditorState` and `EditorCamera` directly, `Tests/src/GizmoTests.cpp`
+drives the real ImGuizmo through a fake viewport (hover, click, drag, undo, picking veto), and
 `EditorApp.HeadlessRunRendersTheUiToPng` boots the real application headless and asserts a non-trivial
 PNG. Extend that test when you add a panel flag or a screenshot path.

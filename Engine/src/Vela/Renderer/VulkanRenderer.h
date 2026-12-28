@@ -119,6 +119,7 @@ namespace Vela
         void RenderAmbientOcclusion();
         void RenderOpaque(Scene& scene);
         void RenderSky();
+        void RenderGrid();
         void RenderTransparent(Scene& scene);
         void RenderBloom();
         void RenderTonemap();

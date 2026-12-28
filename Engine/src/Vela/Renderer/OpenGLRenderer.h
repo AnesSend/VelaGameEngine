@@ -163,6 +163,7 @@ namespace Vela
 
         void RenderShadowPass();
         void RenderSkyPass();
+        void RenderGridPass();
         void DrawItems(const std::vector<DrawItem>& items, bool transparent);
         void RenderTonemapPass();
         void BindMaterial(const MaterialResources& material);
@@ -213,6 +214,7 @@ namespace Vela
         GLShader m_PbrShader;
         GLShader m_ShadowShader;
         GLShader m_SkyShader;
+        GLShader m_GridShader;
         GLShader m_TonemapShader;
         GLShader m_EquirectShader;
         GLShader m_IrradianceShader;

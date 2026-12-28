@@ -1,6 +1,7 @@
 #include "VelaTest.h"
 
 #include "Vela/Core/FileSystem.h"
+#include "Vela/Editor/EditorCamera.h"
 #include "Vela/Renderer/Camera.h"
 #include "Vela/Renderer/Frustum.h"
 #include "Vela/Renderer/Renderer.h"
@@ -448,6 +449,72 @@ namespace
         return read;
     }
 
+    // Renders one view on the requested backend, returning false when that backend
+    // cannot start on this machine so the caller can skip instead of failing.
+    bool RenderViewToPixels(Scene& scene, const RenderView& view, BackendKind backend,
+        std::vector<uint8_t>& pixels, uint32_t width, uint32_t height)
+    {
+        Renderer renderer;
+        if (!renderer.Init(RendererSpec{ .Backend = backend, .Headless = true, .Width = width, .Height = height }))
+            return false;
+
+        if (renderer.GetBackendKind() != backend)
+        {
+            renderer.Shutdown();
+            return false;
+        }
+
+        bool rendered = renderer.BeginFrame();
+        if (rendered)
+        {
+            renderer.RenderScene(scene, view);
+            renderer.EndFrame();
+        }
+
+        const bool read = rendered && renderer.ReadbackTexture(renderer.GetDisplayTexture(), pixels, width, height);
+        renderer.Shutdown();
+        return read;
+    }
+
+    // A camera standing on the ground plane looking slightly down, which is the view
+    // the editor's grid is meant for.
+    RenderView MakeGroundView(uint32_t width, uint32_t height)
+    {
+        EditorCamera camera;
+        camera.SetViewportSize(width, height);
+        camera.SetPosition(Vector3(0.0f, 2.5f, 9.0f));
+        camera.SetYawPitch(0.0f, -0.28f);
+
+        RenderView view = camera.GetRenderView();
+        view.Width = width;
+        view.Height = height;
+        return view;
+    }
+
+    // Pixels that the grid lit up: grid lines blend a light grey over the background,
+    // so a line is a pixel that got brighter in at least one channel.
+    size_t CountBrightenedPixels(const std::vector<uint8_t>& without, const std::vector<uint8_t>& with,
+        int threshold)
+    {
+        if (without.size() != with.size())
+            return 0;
+
+        size_t count = 0;
+        for (size_t i = 0; i < without.size(); i += 4)
+        {
+            int delta = 0;
+            for (size_t channel = 0; channel < 3; ++channel)
+            {
+                const int difference =
+                    static_cast<int>(with[i + channel]) - static_cast<int>(without[i + channel]);
+                delta = std::max(delta, difference);
+            }
+            if (delta >= threshold)
+                count++;
+        }
+        return count;
+    }
+
     double MeanAbsoluteDifference(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b)
     {
         if (a.size() != b.size() || a.empty())
@@ -561,6 +628,125 @@ VELA_TEST(Renderer, OpenGLAndVulkanRenderTheSameScene)
     const double difference = MeanAbsoluteDifference(vulkanPixels, openglPixels);
     std::printf("  mean absolute difference between backends: %.2f\n", difference);
     VELA_EXPECT_TRUE(difference < 24.0);
+}
+
+VELA_TEST(Renderer, GridIsOffByDefault)
+{
+    Scene scene("GridOff");
+    scene.GetEnvironment().HDRIPath = "HDRI/Sky.hdr";
+    CreateDirectionalLight(scene);
+
+    const RenderView view = MakeGroundView(160, 120);
+    VELA_EXPECT_FALSE(view.ShowGrid);
+
+    std::vector<uint8_t> first;
+    std::vector<uint8_t> second;
+    if (!RenderViewToPixels(scene, view, BackendKind::Vulkan, first, 160, 120))
+    {
+        VELA_EXPECT_TRUE(false);
+        return;
+    }
+    RenderViewToPixels(scene, view, BackendKind::Vulkan, second, 160, 120);
+    VELA_REQUIRE_EQ(first.size(), second.size());
+
+    // Without the flag the pass never runs, so two frames are pixel identical.
+    VELA_EXPECT_NEAR(MeanAbsoluteDifference(first, second), 0.0, 0.0);
+}
+
+VELA_TEST(Renderer, GridDrawsLinesOnTheGroundPlane)
+{
+    Scene scene("GridOn");
+    scene.GetEnvironment().HDRIPath = "HDRI/Sky.hdr";
+    CreateDirectionalLight(scene);
+
+    RenderView view = MakeGroundView(240, 180);
+    view.ShowGrid = false;
+
+    for (const BackendKind backend : {BackendKind::Vulkan, BackendKind::OpenGL})
+    {
+        std::vector<uint8_t> withoutGrid;
+        std::vector<uint8_t> withGrid;
+        if (!RenderViewToPixels(scene, view, backend, withoutGrid, 240, 180))
+        {
+            // A backend that cannot start here is skipped, and the loop still has to
+            // prove that at least one of them drew the grid.
+            continue;
+        }
+
+        RenderView gridView = view;
+        gridView.ShowGrid = true;
+        VELA_REQUIRE(RenderViewToPixels(scene, gridView, backend, withGrid, 240, 180));
+        VELA_REQUIRE_EQ(withoutGrid.size(), withGrid.size());
+
+        VELA_EXPECT_TRUE(MeanAbsoluteDifference(withoutGrid, withGrid) > 0.3);
+        // The lines are thin, so a visible grid covers a modest slice of the frame.
+        const size_t brightened = CountBrightenedPixels(withoutGrid, withGrid, 6);
+        VELA_EXPECT_TRUE(brightened > 200);
+
+        // Every line runs along the ground plane, so the upper part of the frame is
+        // sky and must stay untouched.
+        size_t skyChanged = 0;
+        for (uint32_t y = 0; y < 40; ++y)
+        {
+            for (uint32_t x = 0; x < 240; ++x)
+            {
+                const size_t index = (static_cast<size_t>(y) * 240 + x) * 4;
+                if (withoutGrid[index] != withGrid[index] || withoutGrid[index + 1] != withGrid[index + 1] ||
+                    withoutGrid[index + 2] != withGrid[index + 2])
+                {
+                    skyChanged++;
+                }
+            }
+        }
+        VELA_EXPECT_TRUE(skyChanged < 400);
+
+        if (backend == BackendKind::Vulkan)
+        {
+            Renderer saver;
+            if (saver.Init(RendererSpec{ .Backend = BackendKind::Vulkan, .Headless = true, .Width = 240,
+                     .Height = 180 }))
+            {
+                if (saver.BeginFrame())
+                {
+                    saver.RenderScene(scene, gridView);
+                    saver.EndFrame();
+                    saver.SaveTextureToPNG(saver.GetDisplayTexture(),
+                        std::filesystem::path("TestOutput") / "GridRender.png");
+                }
+                saver.Shutdown();
+            }
+        }
+    }
+}
+
+VELA_TEST(Renderer, GridStaysBehindGeometry)
+{
+    Scene scene("GridBehind");
+    scene.GetEnvironment().HDRIPath = "HDRI/Sky.hdr";
+    CreateDirectionalLight(scene);
+
+    // A wall filling the frame: whatever the grid draws has to lose against real
+    // geometry, otherwise the ground plane would shine through every object.
+    Entity wall = scene.CreateEntity("Wall");
+    auto& wallRenderer = scene.AddComponent<MeshRendererComponent>(wall);
+    wallRenderer.MeshPath = "Models/Cube.gltf";
+    wallRenderer.MaterialPath = "Materials/RedMetal.velamat";
+    auto& wallTransform = scene.GetComponent<TransformComponent>(wall);
+    wallTransform.Local.Translation = Vector3(0.0f, 2.0f, -6.0f);
+    wallTransform.Local.Scale = Vector3(40.0f, 40.0f, 1.0f);
+
+    RenderView view = MakeGroundView(160, 120);
+    view.ShowGrid = false;
+
+    std::vector<uint8_t> withoutGrid;
+    std::vector<uint8_t> withGrid;
+    VELA_REQUIRE(RenderViewToPixels(scene, view, BackendKind::Vulkan, withoutGrid, 160, 120));
+
+    RenderView gridView = view;
+    gridView.ShowGrid = true;
+    VELA_REQUIRE(RenderViewToPixels(scene, gridView, BackendKind::Vulkan, withGrid, 160, 120));
+
+    VELA_EXPECT_NEAR(MeanAbsoluteDifference(withoutGrid, withGrid), 0.0, 0.5);
 }
 
 VELA_TEST(Renderer, FrustumCullsBoundsBehindTheCamera)

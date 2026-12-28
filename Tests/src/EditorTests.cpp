@@ -48,78 +48,237 @@ namespace
 
 // --- Editor camera -----------------------------------------------------------
 
-VELA_TEST(EditorCamera, OrbitsAroundItsTarget)
+VELA_TEST(EditorCamera, StartsFramedOnTheOrigin)
 {
     EditorCamera camera;
-    camera.SetTarget(Vector3(0.0f, 0.0f, 0.0f));
-    camera.SetDistance(5.0f);
+    const Vector3 target = camera.GetTarget();
+
+    VELA_EXPECT_NEAR(target.x, 0.0f, 1e-4f);
+    VELA_EXPECT_NEAR(target.y, 1.0f, 1e-4f);
+    VELA_EXPECT_NEAR(target.z, 0.0f, 1e-4f);
+    // Framed means behind the target, above the ground plane, looking down at it.
+    VELA_EXPECT_TRUE(camera.GetPosition().y > 1.0f);
+    VELA_EXPECT_TRUE(camera.GetForward().y < 0.0f);
+}
+
+VELA_TEST(EditorCamera, MouseLookTurnsWithoutMoving)
+{
+    EditorCamera camera;
+    camera.SetPosition(Vector3(2.0f, 3.0f, 4.0f));
     camera.SetYawPitch(0.0f, 0.0f);
 
     const Vector3 before = camera.GetPosition();
-    VELA_EXPECT_NEAR(before.z, 5.0f, 1e-4f);
-    VELA_EXPECT_NEAR(before.x, 0.0f, 1e-4f);
+    camera.Look(0.5f, 0.25f);
 
-    camera.Orbit(glm::radians(90.0f), 0.0f);
-    const Vector3 after = camera.GetPosition();
+    VELA_EXPECT_NEAR(camera.GetYaw(), 0.5f, 1e-5f);
+    VELA_EXPECT_NEAR(camera.GetPitch(), 0.25f, 1e-5f);
+    VELA_EXPECT_NEAR(glm::length(camera.GetPosition() - before), 0.0f, 0.0f);
 
-    // A quarter turn keeps the distance and swings the camera onto +X.
-    VELA_EXPECT_NEAR(glm::length(after), 5.0f, 1e-4f);
-    VELA_EXPECT_NEAR(after.x, 5.0f, 1e-4f);
-    VELA_EXPECT_NEAR(after.z, 0.0f, 1e-4f);
+    // Positive yaw turns right and positive pitch looks up.
+    const Vector3 forward = camera.GetForward();
+    VELA_EXPECT_TRUE(forward.x < 0.0f);
+    VELA_EXPECT_TRUE(forward.y > 0.0f);
 }
 
-VELA_TEST(EditorCamera, PitchIsClamped)
+VELA_TEST(EditorCamera, PitchIsClampedAndNeverMovesTheCamera)
 {
     EditorCamera camera;
-    camera.Orbit(0.0f, 10.0f);
+    camera.SetPosition(Vector3(1.0f, 2.0f, 3.0f));
+
+    camera.Look(0.0f, 10.0f);
     VELA_EXPECT_NEAR(camera.GetPitch(), EditorCamera::MaxPitch, 1e-5f);
 
-    camera.Orbit(0.0f, -100.0f);
+    camera.Look(0.0f, -100.0f);
     VELA_EXPECT_NEAR(camera.GetPitch(), -EditorCamera::MaxPitch, 1e-5f);
+
+    VELA_EXPECT_NEAR(camera.GetPosition().x, 1.0f, 0.0f);
+    VELA_EXPECT_NEAR(camera.GetPosition().y, 2.0f, 0.0f);
+    VELA_EXPECT_NEAR(camera.GetPosition().z, 3.0f, 0.0f);
+
+    // Looking straight down still leaves a usable basis for the renderer and for
+    // horizontal flight.
+    camera.Look(0.0f, -100.0f);
+    VELA_EXPECT_TRUE(camera.GetForward().y < -0.99f);
+    VELA_EXPECT_TRUE(std::isfinite(camera.GetRight().x));
 }
 
-VELA_TEST(EditorCamera, DollyStaysWithinLimits)
+VELA_TEST(EditorCamera, WasdFollowsTheCameraHorizontalAxes)
 {
     EditorCamera camera;
-    camera.SetDistance(4.0f);
-    camera.Dolly(100.0f);
-    VELA_EXPECT_NEAR(camera.GetDistance(), EditorCamera::MinDistance, 1e-5f);
+    camera.SetPosition(Vector3(0.0f));
+    camera.SetYawPitch(glm::radians(90.0f), 0.0f);
 
-    camera.Dolly(-100.0f);
-    VELA_EXPECT_NEAR(camera.GetDistance(), EditorCamera::MaxDistance, 1e-3f);
+    // Facing +X... wait: yaw 90 degrees turns right from -Z, which is -X.
+    const Vector3 forward = camera.GetForward();
+    VELA_EXPECT_NEAR(forward.x, -1.0f, 1e-4f);
+    VELA_EXPECT_NEAR(forward.z, 0.0f, 1e-4f);
+
+    camera.Fly(Vector3(0.0f, 0.0f, 1.0f), 1.0f);
+    VELA_EXPECT_NEAR(camera.GetPosition().x, -EditorCamera::DefaultMoveSpeed, 1e-3f);
+    VELA_EXPECT_NEAR(camera.GetPosition().y, 0.0f, 1e-5f);
+    VELA_EXPECT_NEAR(camera.GetPosition().z, 0.0f, 1e-3f);
+
+    camera.SetPosition(Vector3(0.0f));
+    camera.Fly(Vector3(1.0f, 0.0f, 0.0f), 1.0f);
+    const Vector3 right = camera.GetRight();
+    VELA_EXPECT_NEAR(camera.GetPosition().x, right.x * EditorCamera::DefaultMoveSpeed, 1e-3f);
+    VELA_EXPECT_NEAR(camera.GetPosition().z, right.z * EditorCamera::DefaultMoveSpeed, 1e-3f);
+    VELA_EXPECT_NEAR(camera.GetPosition().y, 0.0f, 1e-5f);
 }
 
-VELA_TEST(EditorCamera, FocusFramesTheTarget)
+VELA_TEST(EditorCamera, WalkingDoesNotClimbWhenLookingUpOrDown)
 {
     EditorCamera camera;
-    camera.Focus(Vector3(3.0f, 2.0f, -1.0f), 1.0f);
+    camera.SetPosition(Vector3(0.0f));
+    camera.SetYawPitch(0.4f, glm::radians(60.0f));
+    camera.Fly(Vector3(0.0f, 0.0f, 1.0f), 0.5f);
 
-    VELA_EXPECT_NEAR(camera.GetTarget().x, 3.0f, 1e-5f);
-    VELA_EXPECT_NEAR(camera.GetTarget().y, 2.0f, 1e-5f);
-    VELA_EXPECT_NEAR(camera.GetTarget().z, -1.0f, 1e-5f);
-    VELA_EXPECT_TRUE(camera.GetDistance() >= 1.0f);
+    // Forward on the ground plane: the height must not change, otherwise walking
+    // while looking at the sky would fly.
+    VELA_EXPECT_NEAR(camera.GetPosition().y, 0.0f, 1e-5f);
+    VELA_EXPECT_TRUE(glm::length(Vector3(camera.GetPosition().x, 0.0f, camera.GetPosition().z)) > 0.5f);
 
-    // The camera looks at the target, so the target projects to the screen centre.
+    camera.SetPosition(Vector3(0.0f));
+    camera.SetYawPitch(0.4f, glm::radians(-70.0f));
+    camera.Fly(Vector3(0.0f, 0.0f, 1.0f), 0.5f);
+    VELA_EXPECT_NEAR(camera.GetPosition().y, 0.0f, 1e-5f);
+
+    // Q and E are the explicit vertical flight keys.
+    camera.SetPosition(Vector3(0.0f));
+    camera.Fly(Vector3(0.0f, 1.0f, 0.0f), 0.5f);
+    VELA_EXPECT_TRUE(camera.GetPosition().y > 1.0f);
+}
+
+VELA_TEST(EditorCamera, DiagonalFlightIsNotFasterThanStraightFlight)
+{
+    EditorCamera straight;
+    straight.SetPosition(Vector3(0.0f));
+    straight.SetYawPitch(0.0f, 0.0f);
+    straight.Fly(Vector3(0.0f, 0.0f, 1.0f), 0.25f);
+
+    EditorCamera diagonal;
+    diagonal.SetPosition(Vector3(0.0f));
+    diagonal.SetYawPitch(0.0f, 0.0f);
+    diagonal.Fly(Vector3(1.0f, 0.0f, 1.0f), 0.25f);
+
+    VELA_EXPECT_NEAR(glm::length(diagonal.GetPosition()), glm::length(straight.GetPosition()), 1e-4f);
+}
+
+VELA_TEST(EditorCamera, FlightIsFrameRateIndependent)
+{
+    EditorCamera fastFrames;
+    fastFrames.SetPosition(Vector3(0.0f));
+    fastFrames.SetYawPitch(0.3f, -0.2f);
+    for (int frame = 0; frame < 120; ++frame)
+        fastFrames.Fly(Vector3(0.0f, 0.0f, 1.0f), 1.0f / 120.0f);
+
+    EditorCamera slowFrames;
+    slowFrames.SetPosition(Vector3(0.0f));
+    slowFrames.SetYawPitch(0.3f, -0.2f);
+    for (int frame = 0; frame < 10; ++frame)
+        slowFrames.Fly(Vector3(0.0f, 0.0f, 1.0f), 1.0f / 10.0f);
+
+    VELA_EXPECT_NEAR(glm::length(fastFrames.GetPosition()), glm::length(slowFrames.GetPosition()), 1e-3f);
+    VELA_EXPECT_NEAR(glm::length(fastFrames.GetPosition()), EditorCamera::DefaultMoveSpeed, 1e-3f);
+}
+
+VELA_TEST(EditorCamera, ShiftMultipliesTheFlightSpeed)
+{
+    EditorCamera normal;
+    normal.SetPosition(Vector3(0.0f));
+    normal.SetYawPitch(0.0f, 0.0f);
+    normal.Fly(Vector3(0.0f, 0.0f, 1.0f), 0.5f, false);
+
+    EditorCamera boost;
+    boost.SetPosition(Vector3(0.0f));
+    boost.SetYawPitch(0.0f, 0.0f);
+    boost.Fly(Vector3(0.0f, 0.0f, 1.0f), 0.5f, true);
+
+    VELA_EXPECT_NEAR(glm::length(boost.GetPosition()),
+        glm::length(normal.GetPosition()) * EditorCamera::FastMoveMultiplier, 1e-3f);
+}
+
+VELA_TEST(EditorCamera, DollyMovesAlongTheViewDirection)
+{
+    EditorCamera camera;
+    camera.SetPosition(Vector3(0.0f));
+    camera.SetYawPitch(0.0f, 0.0f);
+
+    camera.Dolly(2.0f);
+    VELA_EXPECT_NEAR(camera.GetPosition().z, -2.0f, 1e-4f);
+    VELA_EXPECT_NEAR(camera.GetPosition().x, 0.0f, 1e-4f);
+    VELA_EXPECT_NEAR(camera.GetPosition().y, 0.0f, 1e-4f);
+}
+
+VELA_TEST(EditorCamera, PanSlidesTheCameraSideways)
+{
+    EditorCamera camera;
+    camera.SetPosition(Vector3(0.0f));
+    camera.SetYawPitch(0.0f, 0.0f);
+
+    camera.Pan(2.0f, 1.0f);
+    VELA_EXPECT_NEAR(camera.GetPosition().x, 2.0f, 1e-4f);
+    VELA_EXPECT_NEAR(camera.GetPosition().y, 1.0f, 1e-4f);
+    VELA_EXPECT_NEAR(camera.GetPosition().z, 0.0f, 1e-4f);
+}
+
+VELA_TEST(EditorCamera, FocusFramesThePointAndKeepsTheOrientation)
+{
+    EditorCamera camera;
+    camera.SetYawPitch(0.9f, -0.4f);
+    const float yaw = camera.GetYaw();
+    const float pitch = camera.GetPitch();
+
+    const Vector3 point(3.0f, 2.0f, -1.0f);
+    camera.Focus(point, 1.0f);
+
+    VELA_EXPECT_NEAR(camera.GetYaw(), yaw, 1e-6f);
+    VELA_EXPECT_NEAR(camera.GetPitch(), pitch, 1e-6f);
+
+    // The focused point lands in the middle of the frame, in front of the camera.
     const RenderView view = camera.GetRenderView();
-    const Vector4 clip = view.GetViewProjection() * Vector4(camera.GetTarget(), 1.0f);
+    const Vector4 clip = view.GetViewProjection() * Vector4(point, 1.0f);
     VELA_REQUIRE(std::abs(clip.w) > 1e-4f);
     VELA_EXPECT_NEAR(clip.x / clip.w, 0.0f, 1e-3f);
     VELA_EXPECT_NEAR(clip.y / clip.w, 0.0f, 1e-3f);
     VELA_EXPECT_TRUE(clip.w > 0.0f);
+
+    // A bigger radius frames from further away, so the object still fits.
+    camera.Focus(point, 4.0f);
+    VELA_EXPECT_TRUE(glm::length(camera.GetTarget() - point) < 1e-3f);
+    VELA_EXPECT_TRUE(glm::length(camera.GetPosition() - point) > 4.0f);
 }
 
-VELA_TEST(EditorCamera, PanMovesTheTargetAndCameraTogether)
+VELA_TEST(EditorCamera, MoveSpeedIsClamped)
 {
     EditorCamera camera;
-    camera.SetTarget(Vector3(0.0f));
-    camera.SetYawPitch(0.0f, 0.0f);
+    camera.SetMoveSpeed(1e9f);
+    VELA_EXPECT_NEAR(camera.GetMoveSpeed(), EditorCamera::MaxMoveSpeed, 1e-4f);
 
-    const Vector3 positionBefore = camera.GetPosition();
-    camera.Pan(2.0f, 0.0f);
+    camera.SetMoveSpeed(-5.0f);
+    VELA_EXPECT_NEAR(camera.GetMoveSpeed(), EditorCamera::MinMoveSpeed, 1e-4f);
+}
 
-    VELA_EXPECT_NEAR(camera.GetTarget().x, 2.0f, 1e-4f);
-    VELA_EXPECT_NEAR(camera.GetPosition().x, positionBefore.x + 2.0f, 1e-4f);
-    VELA_EXPECT_NEAR(camera.GetDistance(), glm::length(camera.GetPosition() - camera.GetTarget()), 1e-4f);
+VELA_TEST(EditorCamera, RenderViewMatchesTheCameraState)
+{
+    EditorCamera camera;
+    camera.SetViewportSize(1600, 900);
+    camera.SetPosition(Vector3(1.0f, 2.0f, 3.0f));
+    camera.SetYawPitch(0.5f, -0.3f);
+
+    const RenderView view = camera.GetRenderView();
+    VELA_EXPECT_NEAR(view.Position.x, 1.0f, 1e-4f);
+    VELA_EXPECT_NEAR(view.Position.y, 2.0f, 1e-4f);
+    VELA_EXPECT_NEAR(view.Position.z, 3.0f, 1e-4f);
+    VELA_EXPECT_EQ(view.Width, 1600u);
+    VELA_EXPECT_EQ(view.Height, 900u);
+
+    // A point one unit along the forward direction sits in the middle of the frame.
+    const Vector3 ahead = camera.GetPosition() + camera.GetForward() * 5.0f;
+    const Vector4 clip = view.GetViewProjection() * Vector4(ahead, 1.0f);
+    VELA_REQUIRE(clip.w > 1e-4f);
+    VELA_EXPECT_NEAR(clip.x / clip.w, 0.0f, 1e-3f);
+    VELA_EXPECT_NEAR(clip.y / clip.w, 0.0f, 1e-3f);
 }
 
 // --- Editor state ------------------------------------------------------------

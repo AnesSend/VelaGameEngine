@@ -111,8 +111,13 @@ Rules:
   for irradiance, BRDF LUT, shadow maps, SSAO and the skybox; prefiltered specular uses
   `roughness * 4.0`.
 - **Pass order** (`Renderer::RenderScene`): shadow maps -> depth/normal prepass -> SSAO -> sky ->
-  opaque (depth `LessOrEqual`, no depth write) -> transparent -> bloom -> tonemap -> composite.
-  The prepass owns depth writes; the opaque pass relies on it.
+  ground grid (editor only) -> opaque (depth `LessOrEqual`, no depth write) -> transparent ->
+  bloom -> tonemap -> composite. The prepass owns depth writes; the opaque pass relies on it.
+- **Editor aids reach the renderer only through `RenderView`.** `RenderView::ShowGrid` defaults to
+  false, and `RenderScene(scene)` (what the runtime and an exported game call) builds its view from
+  the entity camera, so a shipped build can never draw the grid. The grid itself is a fullscreen
+  triangle in both backends that intersects the view ray with `y = 0` and blends before the opaque
+  pass, so geometry always wins over it and it needs no geometry or depth writes.
 - Every render target is `RGBA16_FLOAT` until the tonemap writes `RGBA8_UNORM`.
 - Vulkan clip space is Y-down with NDC z in `[0, 1]`; the viewport flip is handled in the renderer,
   so shaders use the usual GL-style `gl_Position` and `v_TexCoord.y` reads top-down.
@@ -126,9 +131,16 @@ bug, because the CLI cannot do it either.
 
 - `EditorState` owns the scene, the selection (a `UUID`, so it survives undo), the undo/redo stacks,
   the gizmo mode, play mode and the console. Panels call it; it never calls panels.
-- `EditorCamera` is an orbit camera (`Orbit`, `Pan`, `Dolly`, `Move`, `Focus`) that renders through
-  the same `RenderView` the runtime uses. Right drag orbits, middle (or shift+right) pans, wheel
-  dollies, WASD/QE fly, `F` frames the selection.
+- `EditorCamera` is a free-flying first person camera, the way Unity drives its scene view: yaw and
+  pitch are the whole orientation, so looking never moves the camera and flying never turns it.
+  `Look`, `Fly`, `Pan`, `Dolly` and `Focus` are the API, and it renders through the same `RenderView`
+  the runtime uses. Hold the right button to look (the cursor is captured for the duration), middle
+  drag pans, the wheel dollies, WASD/QE fly with Shift as a speed boost, `F` frames the selection
+  and `Ctrl+G` toggles the ground grid.
+- `GizmoController` (`Editor/src/Editor/GizmoController.{h,cpp}`) owns every ImGuizmo call. It draws
+  before picking so the click that grabs a handle never re-selects what is behind it, and it reports
+  `IsDragging()` so camera input stands down while an entity is being dragged. A drag is one undo
+  step. `GizmoController::BeginFrame()` must run once per frame.
 - `ImGuiRenderer` is the only place that talks to Dear ImGui. It owns the context, the font atlas
   upload, the pipeline and the draw-list replay.
 - The UI composites itself: `Renderer::SetCompositeToSwapchain(false)` hands the swapchain to the
@@ -191,6 +203,15 @@ missing there is missing for the user.
   `NewFrame` sees nothing). `GetTexDataAsRGBA32` and `SetTexID` on the atlas are obsolete.
 - **Draw the scene before the UI.** `RenderScene` can recreate its targets; an `ImGui::Image` of a
   texture captured before that points at freed memory and crashes inside `createBindingSet`.
+- **`ImGuizmo::BeginFrame()` must be called every frame.** ImGuizmo latches "the mouse is over a
+  handle" into `mbOverGizmoHotspot`, and that flag is *only* cleared by `BeginFrame()`. Skip the call
+  and the handles respond to the first hover and never again: `IsOver()` stays true, so ray tests
+  and picking reject every click. `GizmoController::BeginFrame()` exists to make that call and the
+  gizmo tests fail if it is removed.
+- **Clicking a bare ImGui window moves it.** A viewport is a plain `ImGui::Begin` window, so a left
+  click on empty space sets `ActiveId` to the window's move id, which makes ImGuizmo's
+  `CanActivate` fail. That is why the gizmo is driven through `GizmoController` rather than read
+  straight from `ImGuizmo` state in the viewport panel.
 - **The display texture is upright.** The fullscreen composite shader flips `v_TexCoord`, not the
   render target, so `ImGui::Image` needs no V flip. Adding one renders the scene upside down.
 

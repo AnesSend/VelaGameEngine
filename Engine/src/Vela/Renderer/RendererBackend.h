@@ -26,6 +26,9 @@ namespace Vela
         float FarClip = 1000.0f;
         uint32_t Width = 1;
         uint32_t Height = 1;
+        // Ground plane grid. The editor turns it on for its viewport; the runtime and
+        // any exported game leave it off, so a shipped build never draws it.
+        bool ShowGrid = false;
 
         Matrix4 GetViewProjection() const { return Projection * View; }
         static RenderView FromCamera(const Camera& camera);

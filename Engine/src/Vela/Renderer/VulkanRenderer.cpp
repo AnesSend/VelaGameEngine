@@ -204,6 +204,7 @@ namespace Vela
         nvrhi::GraphicsPipelineHandle ShadowPipeline;
         nvrhi::GraphicsPipelineHandle PrepassPipeline;
         nvrhi::GraphicsPipelineHandle SkyPipeline;
+        nvrhi::GraphicsPipelineHandle GridPipeline;
         nvrhi::GraphicsPipelineHandle SSAOPipeline;
         nvrhi::GraphicsPipelineHandle SSAOBlurPipeline;
         nvrhi::GraphicsPipelineHandle BloomDownPipeline;
@@ -915,6 +916,26 @@ namespace Vela
                 MakeFramebufferInfo({nvrhi::Format::RGBA16_FLOAT}, nvrhi::Format::D32S8));
         }
 
+        {
+            // The grid is a fullscreen pass at the far plane that reconstructs the
+            // ground plane per pixel, so it blends over the sky and is overwritten by
+            // any geometry drawn afterwards.
+            nvrhi::GraphicsPipelineDesc desc;
+            desc.VS = shaders.Get("Grid", nvrhi::ShaderType::Vertex);
+            desc.PS = shaders.Get("Grid", nvrhi::ShaderType::Pixel);
+            desc.bindingLayouts = {m_Data->FrameLayout};
+            desc.primType = nvrhi::PrimitiveType::TriangleList;
+            desc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::None;
+            desc.renderState.depthStencilState.depthTestEnable = false;
+            desc.renderState.depthStencilState.depthWriteEnable = false;
+            nvrhi::BlendState::RenderTarget& target = desc.renderState.blendState.targets[0];
+            target.blendEnable = true;
+            target.srcBlend = nvrhi::BlendFactor::SrcAlpha;
+            target.destBlend = nvrhi::BlendFactor::InvSrcAlpha;
+            m_Data->GridPipeline = device->createGraphicsPipeline(desc,
+                MakeFramebufferInfo({nvrhi::Format::RGBA16_FLOAT}, nvrhi::Format::D32S8));
+        }
+
         auto createFullscreenPipeline = [&](const char* fragmentShader, nvrhi::IBindingLayout* layout,
             nvrhi::Format format, bool blend)
         {
@@ -951,7 +972,7 @@ namespace Vela
         const std::pair<const char*, nvrhi::IGraphicsPipeline*> pipelines[] = {
             {"PBR", m_Data->PBRPipeline}, {"PBRTransparent", m_Data->PBRTransparentPipeline},
             {"Shadow", m_Data->ShadowPipeline}, {"Prepass", m_Data->PrepassPipeline},
-            {"Skybox", m_Data->SkyPipeline}, {"SSAO", m_Data->SSAOPipeline},
+            {"Skybox", m_Data->SkyPipeline}, {"Grid", m_Data->GridPipeline}, {"SSAO", m_Data->SSAOPipeline},
             {"SSAOBlur", m_Data->SSAOBlurPipeline}, {"BloomDown", m_Data->BloomDownPipeline},
             {"BloomUp", m_Data->BloomUpPipeline}, {"Tonemap", m_Data->TonemapPipeline},
         };
@@ -1425,6 +1446,8 @@ namespace Vela
         RenderPrepass(scene);
         RenderAmbientOcclusion();
         RenderSky();
+        if (view.ShowGrid)
+            RenderGrid();
         RenderOpaque(scene);
         RenderTransparent(scene);
         RenderBloom();
@@ -1610,6 +1633,22 @@ namespace Vela
         state.viewport = nvrhi::ViewportState().addViewportAndScissorRect(
             nvrhi::Viewport(static_cast<float>(m_ViewportWidth), static_cast<float>(m_ViewportHeight)));
         state.bindings = {m_Data->FrameBindingSet, m_Data->ActiveIBL->BindingSet};
+        m_CommandList->setGraphicsState(state);
+        m_CommandList->draw(nvrhi::DrawArguments().setVertexCount(3));
+
+        m_CommandList->endMarker();
+    }
+
+    void VulkanRenderer::RenderGrid()
+    {
+        m_CommandList->beginMarker("Grid");
+
+        nvrhi::GraphicsState state;
+        state.pipeline = m_Data->GridPipeline;
+        state.framebuffer = m_Data->SceneFramebuffer;
+        state.viewport = nvrhi::ViewportState().addViewportAndScissorRect(
+            nvrhi::Viewport(static_cast<float>(m_ViewportWidth), static_cast<float>(m_ViewportHeight)));
+        state.bindings = {m_Data->FrameBindingSet};
         m_CommandList->setGraphicsState(state);
         m_CommandList->draw(nvrhi::DrawArguments().setVertexCount(3));
 

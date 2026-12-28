@@ -93,6 +93,7 @@ OpenGL backend ships its own GLSL 4.00 sources under `Assets/Shaders/GL`. The sh
 | Image based lighting from HDR | irradiance + prefiltered cube + BRDF LUT | same, at 32 / 128 / 128 |
 | HDR pipeline, ACES tonemap, sRGB | yes | yes |
 | Skybox | yes | yes |
+| Editor ground grid (`RenderView::ShowGrid`) | yes | yes |
 | Transparent sorting | yes | yes |
 | SSAO | yes | **off** (reported at startup) |
 | Bloom | yes | **off** (reported at startup) |

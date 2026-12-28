@@ -1,5 +1,7 @@
 #include "EditorApp.h"
 
+#include "GizmoController.h"
+
 #include "Vela/Core/FileSystem.h"
 #include "Vela/Core/Log.h"
 #include "Vela/Core/Version.h"
@@ -30,6 +32,8 @@ namespace Vela
         constexpr float InspectorWidth = 360.0f;
         constexpr float ConsoleHeight = 190.0f;
         constexpr float ToolbarHeight = 34.0f;
+        // Radians of rotation per pixel of mouse movement.
+        constexpr float LookSensitivity = 0.0032f;
 
         const ImGuiWindowFlags PanelFlags = ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
             ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoBringToFrontOnFocus;
@@ -57,7 +61,10 @@ namespace Vela
         ImVec2 m_ViewportPosition{0.0f, 0.0f};
         ImVec2 m_ViewportSize{1.0f, 1.0f};
         bool m_ViewportHovered = false;
-        bool m_GizmoDragging = false;
+        // True while the right button owns the mouse for free look.
+        bool m_Looking = false;
+        bool m_ShowGrid = true;
+        GizmoController m_Gizmo;
 
         std::unordered_map<std::string, std::string> m_TextBuffers;
         std::vector<std::string> m_SceneFiles;
@@ -83,6 +90,7 @@ namespace Vela
         void DrawComponent(Entity entity, const std::string& type);
         void DrawProperty(Entity entity, const std::string& type, const std::string& property);
         void UpdateCameraInput(float deltaTime);
+        void SetCursorCaptured(bool captured);
         void FocusSelection();
         void ExportGame();
 
@@ -174,38 +182,83 @@ namespace Vela
 
     void EditorApp::Impl::UpdateCameraInput(float deltaTime)
     {
-        ImGuiIO& io = ImGui::GetIO();
-        if (!m_ViewportHovered)
+        // A gizmo drag owns the mouse: moving the camera underneath it would make the
+        // entity chase the cursor.
+        if (m_Gizmo.IsDragging())
             return;
 
-        const float orbitSpeed = 0.005f;
-        const float panSpeed = 0.0018f * std::max(m_Camera.GetDistance(), 1.0f);
+        ImGuiIO& io = ImGui::GetIO();
 
-        if (ImGui::IsMouseDragging(ImGuiMouseButton_Right) && !io.KeyShift)
-            m_Camera.Orbit(-io.MouseDelta.x * orbitSpeed, -io.MouseDelta.y * orbitSpeed);
-
-        if (ImGui::IsMouseDragging(ImGuiMouseButton_Middle) ||
-            (ImGui::IsMouseDragging(ImGuiMouseButton_Right) && io.KeyShift))
+        // Mouse look needs the button held, which is what makes the free look feel like
+        // a first person camera instead of a sticky "mouse always steers" mode. The
+        // cursor is captured for the duration so the pointer cannot leave the window
+        // mid-look and clicking the panels never spins the view.
+        if (!m_Looking && m_ViewportHovered && !m_Editor.IsPlaying() &&
+            ImGui::IsMouseClicked(ImGuiMouseButton_Right))
         {
-            m_Camera.Pan(-io.MouseDelta.x * panSpeed, io.MouseDelta.y * panSpeed);
+            SetCursorCaptured(true);
         }
 
-        if (io.MouseWheel != 0.0f)
-            m_Camera.Dolly(io.MouseWheel * 0.15f);
+        if (m_Looking)
+        {
+            if (ImGui::IsMouseReleased(ImGuiMouseButton_Right) || ImGui::IsKeyPressed(ImGuiKey_Escape) ||
+                (m_Window != nullptr && !glfwGetWindowAttrib(m_Window, GLFW_FOCUSED)))
+            {
+                SetCursorCaptured(false);
+            }
+            else
+            {
+                m_Camera.Look(-io.MouseDelta.x * LookSensitivity, -io.MouseDelta.y * LookSensitivity);
+            }
+        }
 
-        Vector3 movement(0.0f);
-        const float speed = std::max(m_Camera.GetDistance(), 1.0f) * 0.9f * deltaTime;
-        if (ImGui::IsKeyDown(ImGuiKey_W)) movement.z += speed;
-        if (ImGui::IsKeyDown(ImGuiKey_S)) movement.z -= speed;
-        if (ImGui::IsKeyDown(ImGuiKey_A)) movement.x -= speed;
-        if (ImGui::IsKeyDown(ImGuiKey_D)) movement.x += speed;
-        if (ImGui::IsKeyDown(ImGuiKey_E)) movement.y += speed;
-        if (ImGui::IsKeyDown(ImGuiKey_Q)) movement.y -= speed;
-        if (glm::length(movement) > 0.0f)
-            m_Camera.Move(movement);
+        if (m_ViewportHovered && !m_Looking)
+        {
+            if (ImGui::IsMouseDragging(ImGuiMouseButton_Middle))
+            {
+                // Panning scales with the distance to what is being looked at, so it
+                // stays the same drag for the eye near and far from the scene.
+                const float target = glm::length(m_Camera.GetTarget() - m_Camera.GetPosition());
+                const float panScale = 0.0018f * std::max(target, 1.0f);
+                m_Camera.Pan(-io.MouseDelta.x * panScale, io.MouseDelta.y * panScale);
+            }
 
-        if (ImGui::IsKeyPressed(ImGuiKey_F))
+            if (io.MouseWheel != 0.0f)
+                m_Camera.Dolly(io.MouseWheel * std::max(m_Camera.GetMoveSpeed() * 0.15f, 0.2f));
+        }
+
+        Vector3 input(0.0f);
+        if (ImGui::IsKeyDown(ImGuiKey_W)) input.z += 1.0f;
+        if (ImGui::IsKeyDown(ImGuiKey_S)) input.z -= 1.0f;
+        if (ImGui::IsKeyDown(ImGuiKey_D)) input.x += 1.0f;
+        if (ImGui::IsKeyDown(ImGuiKey_A)) input.x -= 1.0f;
+        if (ImGui::IsKeyDown(ImGuiKey_E)) input.y += 1.0f;
+        if (ImGui::IsKeyDown(ImGuiKey_Q)) input.y -= 1.0f;
+        if (glm::length(input) > 0.0f && !io.WantTextInput)
+            m_Camera.Fly(input, deltaTime, io.KeyShift);
+
+        if (ImGui::IsKeyPressed(ImGuiKey_F) && !io.WantTextInput)
             FocusSelection();
+
+        if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_G) && !io.WantTextInput)
+            m_ShowGrid = !m_ShowGrid;
+    }
+
+    void EditorApp::Impl::SetCursorCaptured(bool captured)
+    {
+        m_Looking = captured;
+        if (m_Window == nullptr)
+            return;
+
+        // Raw motion keeps the look speed independent of the desktop cursor speed, and
+        // is skipped on platforms that do not support it.
+        if (captured && glfwRawMouseMotionSupported())
+            glfwSetInputMode(m_Window, GLFW_RAW_MOUSE_MOTION, GLFW_TRUE);
+
+        glfwSetInputMode(m_Window, GLFW_CURSOR, captured ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
+
+        if (!captured && glfwRawMouseMotionSupported())
+            glfwSetInputMode(m_Window, GLFW_RAW_MOUSE_MOTION, GLFW_FALSE);
     }
 
     void EditorApp::Impl::FocusSelection()
@@ -213,7 +266,7 @@ namespace Vela
         const Entity selected = m_Editor.GetSelected();
         if (!selected.IsValid())
         {
-            m_Camera.SetTarget(Vector3(0.0f, 1.0f, 0.0f));
+            m_Camera.Focus(Vector3(0.0f, 1.0f, 0.0f), 3.0f);
             return;
         }
 
@@ -311,6 +364,8 @@ namespace Vela
                 FocusSelection();
             if (ImGui::MenuItem("Reset Camera"))
                 m_Camera = EditorCamera();
+            if (ImGui::MenuItem("Show Grid", "Ctrl+G", m_ShowGrid))
+                m_ShowGrid = !m_ShowGrid;
             ImGui::Separator();
             for (EditorState::GizmoMode mode : {EditorState::GizmoMode::Translate, EditorState::GizmoMode::Rotate,
                      EditorState::GizmoMode::Scale})
@@ -706,48 +761,12 @@ namespace Vela
 
         ImDrawList* drawList = ImGui::GetWindowDrawList();
 
-        // Gizmo for the selected entity.
-        const Entity selected = m_Editor.GetSelected();
-        if (selected.IsValid() && !m_Editor.IsPlaying())
-        {
-            ImGuizmo::SetOrthographic(false);
-            ImGuizmo::SetDrawlist(drawList);
-            ImGuizmo::SetRect(m_ViewportPosition.x, m_ViewportPosition.y, m_ViewportSize.x, m_ViewportSize.y);
+        // Gizmo for the selected entity. It runs before picking so the click that
+        // grabs a handle never also re-selects what is behind the handle.
+        m_Gizmo.Draw(m_Editor, m_Camera.GetRenderView(),
+            GizmoController::Viewport{m_ViewportPosition, m_ViewportSize});
 
-            const RenderView view = m_Camera.GetRenderView();
-            Matrix4 viewMatrix = view.View;
-            Matrix4 projectionMatrix = view.Projection;
-            Matrix4 transform = m_Editor.GetSelectedWorldTransform();
-
-            ImGuizmo::OPERATION operation = ImGuizmo::TRANSLATE;
-            if (m_Editor.GetGizmoMode() == EditorState::GizmoMode::Rotate)
-                operation = ImGuizmo::ROTATE;
-            else if (m_Editor.GetGizmoMode() == EditorState::GizmoMode::Scale)
-                operation = ImGuizmo::SCALE;
-
-            ImGuizmo::Manipulate(glm::value_ptr(viewMatrix), glm::value_ptr(projectionMatrix), operation,
-                ImGuizmo::LOCAL, glm::value_ptr(transform));
-
-            if (ImGuizmo::IsUsing())
-            {
-                if (!m_GizmoDragging)
-                {
-                    m_GizmoDragging = true;
-                    m_Editor.BeginUndoGroup(std::string("gizmo ") + EditorState::GetGizmoModeName(m_Editor.GetGizmoMode()));
-                }
-
-                m_Editor.SetSelectedWorldTransform(transform);
-            }
-            else if (m_GizmoDragging)
-            {
-                m_GizmoDragging = false;
-                m_Editor.EndUndoGroup();
-            }
-        }
-
-        // Click to select. The gizmo is asked first so dragging a handle never
-        // changes the selection underneath it.
-        if (!m_Editor.IsPlaying() && m_ViewportHovered && !m_GizmoDragging && !ImGuizmo::IsOver() &&
+        if (!m_Editor.IsPlaying() && m_ViewportHovered && !m_Looking && !m_Gizmo.IsDragging() && !m_Gizmo.IsOver() &&
             ImGui::IsMouseClicked(ImGuiMouseButton_Left))
         {
             const ImVec2 mouse = ImGui::GetIO().MousePos;
@@ -952,11 +971,21 @@ namespace Vela
         // viewport image must point at the texture this frame produced.
         Scene& scene = m_Editor.GetScene();
         if (m_Editor.IsPlaying() && scene.GetPrimaryCamera().IsValid())
+        {
             m_Graphics.RenderScene(scene);
+        }
         else
-            m_Graphics.RenderScene(scene, m_Camera.GetRenderView());
+        {
+            RenderView view = m_Camera.GetRenderView();
+            // The ground grid is an editing aid, so it only ever reaches the editor's
+            // own viewport: play mode and exported games render without it.
+            view.ShowGrid = m_ShowGrid;
+            m_Graphics.RenderScene(scene, view);
+        }
 
         m_Graphics.BeginUiFrame();
+
+        GizmoController::BeginFrame();
 
         DrawMenuBar();
         DrawToolbar();
