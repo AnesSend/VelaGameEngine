@@ -79,15 +79,97 @@ namespace Vela
 
         ImGui::StyleColorsDark();
         ImGuiStyle& style = ImGui::GetStyle();
-        style.WindowRounding = 4.0f;
-        style.FrameRounding = 3.0f;
-        style.GrabRounding = 3.0f;
+
+        // Refined dark slate geometry: crisp, calm, and consistent across panels.
+        style.WindowPadding = ImVec2(10.0f, 10.0f);
+        style.FramePadding = ImVec2(8.0f, 5.0f);
+        style.CellPadding = ImVec2(6.0f, 4.0f);
+        style.ItemSpacing = ImVec2(6.0f, 5.0f);
+        style.ItemInnerSpacing = ImVec2(6.0f, 4.0f);
+        style.IndentSpacing = 16.0f;
+        style.ScrollbarSize = 11.0f;
+        style.GrabMinSize = 8.0f;
+
+        style.WindowRounding = 0.0f;
+        style.ChildRounding = 4.0f;
+        style.FrameRounding = 4.0f;
+        style.PopupRounding = 5.0f;
+        style.ScrollbarRounding = 6.0f;
+        style.GrabRounding = 4.0f;
+        style.TabRounding = 4.0f;
+
         style.WindowBorderSize = 1.0f;
-        style.Colors[ImGuiCol_WindowBg] = ImVec4(0.09f, 0.09f, 0.11f, 1.0f);
-        style.Colors[ImGuiCol_TitleBgActive] = ImVec4(0.16f, 0.18f, 0.24f, 1.0f);
-        style.Colors[ImGuiCol_Header] = ImVec4(0.22f, 0.32f, 0.48f, 0.85f);
-        style.Colors[ImGuiCol_Button] = ImVec4(0.20f, 0.26f, 0.36f, 1.0f);
-        style.Colors[ImGuiCol_ButtonHovered] = ImVec4(0.28f, 0.38f, 0.52f, 1.0f);
+        style.ChildBorderSize = 1.0f;
+        style.PopupBorderSize = 1.0f;
+        style.FrameBorderSize = 0.0f;
+        style.TabBorderSize = 0.0f;
+        style.AntiAliasedLines = true;
+        style.AntiAliasedFill = true;
+
+        ImVec4* colors = style.Colors;
+        const ImVec4 bgBase(0.082f, 0.086f, 0.098f, 1.0f);
+        const ImVec4 bgPanel(0.106f, 0.110f, 0.125f, 1.0f);
+        const ImVec4 bgElevated(0.137f, 0.145f, 0.165f, 1.0f);
+        const ImVec4 bgInput(0.071f, 0.075f, 0.086f, 1.0f);
+        const ImVec4 border(0.184f, 0.196f, 0.227f, 1.0f);
+        const ImVec4 textMain(0.898f, 0.910f, 0.933f, 1.0f);
+        const ImVec4 textMuted(0.545f, 0.569f, 0.620f, 1.0f);
+        const ImVec4 accent(0.231f, 0.510f, 0.965f, 1.0f);
+        const ImVec4 accentSoft(0.231f, 0.510f, 0.965f, 0.24f);
+        const ImVec4 accentHover(0.320f, 0.580f, 0.980f, 1.0f);
+
+        colors[ImGuiCol_Text] = textMain;
+        colors[ImGuiCol_TextDisabled] = textMuted;
+        colors[ImGuiCol_WindowBg] = bgPanel;
+        colors[ImGuiCol_ChildBg] = bgPanel;
+        colors[ImGuiCol_PopupBg] = ImVec4(0.122f, 0.129f, 0.149f, 0.98f);
+        colors[ImGuiCol_Border] = border;
+        colors[ImGuiCol_BorderShadow] = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+
+        colors[ImGuiCol_FrameBg] = bgInput;
+        colors[ImGuiCol_FrameBgHovered] = ImVec4(0.125f, 0.133f, 0.157f, 1.0f);
+        colors[ImGuiCol_FrameBgActive] = ImVec4(0.153f, 0.165f, 0.196f, 1.0f);
+
+        colors[ImGuiCol_TitleBg] = bgBase;
+        colors[ImGuiCol_TitleBgActive] = bgBase;
+        colors[ImGuiCol_TitleBgCollapsed] = bgBase;
+        colors[ImGuiCol_MenuBarBg] = bgBase;
+
+        colors[ImGuiCol_ScrollbarBg] = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+        colors[ImGuiCol_ScrollbarGrab] = ImVec4(0.24f, 0.26f, 0.30f, 1.0f);
+        colors[ImGuiCol_ScrollbarGrabHovered] = ImVec4(0.33f, 0.35f, 0.40f, 1.0f);
+        colors[ImGuiCol_ScrollbarGrabActive] = ImVec4(0.42f, 0.45f, 0.52f, 1.0f);
+
+        colors[ImGuiCol_CheckMark] = accent;
+        colors[ImGuiCol_SliderGrab] = accent;
+        colors[ImGuiCol_SliderGrabActive] = accentHover;
+
+        colors[ImGuiCol_Button] = bgElevated;
+        colors[ImGuiCol_ButtonHovered] = ImVec4(0.196f, 0.208f, 0.239f, 1.0f);
+        colors[ImGuiCol_ButtonActive] = ImVec4(0.165f, 0.176f, 0.204f, 1.0f);
+
+        colors[ImGuiCol_Header] = accentSoft;
+        colors[ImGuiCol_HeaderHovered] = ImVec4(0.231f, 0.510f, 0.965f, 0.34f);
+        colors[ImGuiCol_HeaderActive] = ImVec4(0.231f, 0.510f, 0.965f, 0.44f);
+
+        colors[ImGuiCol_Separator] = border;
+        colors[ImGuiCol_SeparatorHovered] = accent;
+        colors[ImGuiCol_SeparatorActive] = accent;
+
+        colors[ImGuiCol_Tab] = bgBase;
+        colors[ImGuiCol_TabHovered] = bgElevated;
+        colors[ImGuiCol_TabSelected] = bgPanel;
+        colors[ImGuiCol_TabDimmed] = bgBase;
+        colors[ImGuiCol_TabDimmedSelected] = bgPanel;
+
+        colors[ImGuiCol_TableHeaderBg] = bgBase;
+        colors[ImGuiCol_TableBorderStrong] = border;
+        colors[ImGuiCol_TableBorderLight] = ImVec4(0.15f, 0.16f, 0.19f, 1.0f);
+        colors[ImGuiCol_TableRowBg] = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+        colors[ImGuiCol_TableRowBgAlt] = ImVec4(1.0f, 1.0f, 1.0f, 0.015f);
+
+        colors[ImGuiCol_TextSelectedBg] = accentSoft;
+        colors[ImGuiCol_NavCursor] = accent;
 
         if (window)
         {
