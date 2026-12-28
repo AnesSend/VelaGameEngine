@@ -91,3 +91,12 @@
   backend parity test sits at MAD ~26 against a 24 tolerance. Suspect the GL IBL generation
   (equirect->cube / irradiance / prefilter) rather than the PBR math - the two PBR shader
   bodies are otherwise identical.
+
+- `ImGuizmo::BeginFrame()` must run once per editor frame: it is the only thing that clears
+  ImGuizmo's sticky `mbOverGizmoHotspot`. Symptom of dropping it: gizmo handles work on the first
+  hover and never again. All ImGuizmo calls live in `Editor/src/Editor/GizmoController`.
+- Editor-only render aids go through `RenderView` flags (`ShowGrid`), never through backend state:
+  `RenderScene(scene)` builds the view from the entity camera, so games and exports never see them.
+  The grid is a fullscreen ray-plane pass between sky and opaque in both backends (`Assets/Shaders/
+  Grid.frag` + `GL/Grid.frag`); its fade needs a per-level `fwidth` density term or the horizon
+  turns into a grey band.
