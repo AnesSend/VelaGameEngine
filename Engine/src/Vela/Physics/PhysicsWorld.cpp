@@ -263,35 +263,37 @@ namespace Vela
         const RigidBodyComponent* rigidBodyComponent = entity.TryGetComponent<RigidBodyComponent>();
         const RigidBodyComponent* rigidBody = rigidBodyComponent ? rigidBodyComponent : &s_StaticBody;
 
+        const Matrix4 world = m_Scene.GetWorldTransform(entity);
+        Vector3 translation(0.0f);
+        Quaternion rotation(1.0f, 0.0f, 0.0f, 0.0f);
+        Vector3 scale(1.0f);
+        Math::DecomposeTransform(world, translation, rotation, scale);
+        const Vector3 absScale = glm::max(glm::abs(scale), Vector3(0.0005f));
+
         JPH::ShapeRefC shape;
         Vector3 offset(0.0f);
         bool isTrigger = false;
 
         if (box)
         {
-            const Vector3 halfExtents = glm::max(box->HalfExtents, Vector3(0.0005f));
+            const Vector3 halfExtents = glm::max(box->HalfExtents * absScale, Vector3(0.0005f));
             JPH::ShapeRefC boxShape = new JPH::BoxShape(ToJolt(halfExtents));
             shape = boxShape;
-            offset = box->Offset;
+            offset = box->Offset * absScale;
             isTrigger = box->IsTrigger;
         }
         else
         {
-            const float radius = std::max(sphere->Radius, 0.0005f);
+            const float maxScale = std::max({absScale.x, absScale.y, absScale.z});
+            const float radius = std::max(sphere->Radius * maxScale, 0.0005f);
             JPH::ShapeRefC sphereShape = new JPH::SphereShape(radius);
             shape = sphereShape;
-            offset = sphere->Offset;
+            offset = sphere->Offset * absScale;
             isTrigger = sphere->IsTrigger;
         }
 
         if (glm::length2(offset) > 0.0f)
             shape = new JPH::RotatedTranslatedShape(ToJolt(offset), JPH::Quat::sIdentity(), shape);
-
-        const Matrix4 world = m_Scene.GetWorldTransform(entity);
-        Vector3 translation(0.0f);
-        Quaternion rotation(1.0f, 0.0f, 0.0f, 0.0f);
-        Vector3 scale(1.0f);
-        Math::DecomposeTransform(world, translation, rotation, scale);
 
         JPH::EMotionType motionType = JPH::EMotionType::Dynamic;
         JPH::ObjectLayer layer = Layers::Moving;
@@ -320,6 +322,7 @@ namespace Vela
 
         if (rigidBody->Type == BodyType::Dynamic)
         {
+            settings.mMotionQuality = JPH::EMotionQuality::LinearCast;
             settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
             settings.mMassPropertiesOverride.mMass = std::max(rigidBody->Mass, 0.001f);
         }
@@ -371,7 +374,7 @@ namespace Vela
         SyncBodySet();
         PushMovedBodies();
 
-        m_Impl->System.Update(FixedTimeStep, 1, &m_Impl->TempAllocator, &m_Impl->JobSystem);
+        m_Impl->System.Update(FixedTimeStep, 2, &m_Impl->TempAllocator, &m_Impl->JobSystem);
         ++m_StepCount;
 
         WriteBackTransforms();

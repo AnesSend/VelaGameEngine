@@ -1,5 +1,6 @@
 #include "EditorApp.h"
 
+#include "Vela/Asset/AssetManager.h"
 #include "Vela/Core/FileSystem.h"
 #include "Vela/Core/Log.h"
 #include "Vela/Core/Version.h"
@@ -32,6 +33,230 @@ namespace Vela
 
         const ImGuiWindowFlags PanelFlags = ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
             ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoBringToFrontOnFocus;
+
+        // Rebuilds a world space box from the eight corners of a local bounds.
+        Bounds TransformBounds(const Bounds& local, const Matrix4& transform)
+        {
+            Bounds world;
+            for (int i = 0; i < 8; ++i)
+            {
+                const Vector3 corner(
+                    (i & 1) ? local.Max.x : local.Min.x,
+                    (i & 2) ? local.Max.y : local.Min.y,
+                    (i & 4) ? local.Max.z : local.Min.z);
+                world.Expand(Vector3(transform * Vector4(corner, 1.0f)));
+            }
+            return world;
+        }
+
+        // Projects a world point into ImGui screen coordinates inside the viewport.
+        // Returns false for points behind the camera.
+        bool ProjectToViewport(const Matrix4& viewProjection, const Vector3& world, const ImVec2& viewportPosition,
+            const ImVec2& viewportSize, ImVec2& outScreen)
+        {
+            const Vector4 clip = viewProjection * Vector4(world, 1.0f);
+            if (clip.w <= 0.0f)
+                return false;
+
+            const Vector3 ndc(clip.x / clip.w, clip.y / clip.w, clip.z / clip.w);
+            outScreen.x = viewportPosition.x + (ndc.x * 0.5f + 0.5f) * viewportSize.x;
+            outScreen.y = viewportPosition.y + (1.0f - (ndc.y * 0.5f + 0.5f)) * viewportSize.y;
+            return true;
+        }
+
+        // Lists logical asset paths under an Assets subfolder matching the given extensions.
+        std::vector<std::string> ListAssetPaths(const std::string& folder, std::initializer_list<const char*> extensions)
+        {
+            std::vector<std::string> results;
+            const std::filesystem::path& root = VFS::GetAssetRoot();
+            const std::filesystem::path directory = root / folder;
+            if (!FileSystem::IsDirectory(directory))
+                return results;
+
+            for (const std::filesystem::path& entry : FileSystem::ListDirectory(directory, true))
+            {
+                std::string ext = FileSystem::GetExtension(entry);
+                std::transform(ext.begin(), ext.end(), ext.begin(),
+                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+
+                bool match = false;
+                for (const char* allowed : extensions)
+                {
+                    if (ext == allowed)
+                    {
+                        match = true;
+                        break;
+                    }
+                }
+                if (!match)
+                    continue;
+
+                std::error_code ec;
+                const std::filesystem::path relative = std::filesystem::relative(entry, root, ec);
+                if (!ec)
+                    results.push_back(FileSystem::ToGenericString(relative));
+            }
+
+            std::sort(results.begin(), results.end());
+            return results;
+        }
+
+        enum class LucideIcon
+        {
+            Play,
+            Stop,
+            Move,
+            RotateCw,
+            Maximize2,
+            Undo2,
+            Redo2,
+            Plus,
+            GitBranch,
+            Trash2
+        };
+
+        // Renders exact 24x24 Lucide icon geometry via ImDrawList so icons stay
+        // razor-sharp at any DPI without introducing an SVG rasterizer dependency.
+        void DrawLucideIcon(ImDrawList* drawList, LucideIcon icon, const ImVec2& center, float size, ImU32 color)
+        {
+            const float s = size / 24.0f;
+            const float ox = center.x - size * 0.5f;
+            const float oy = center.y - size * 0.5f;
+            const float thickness = std::max(1.35f, 1.9f * s);
+            auto P = [ox, oy, s](float x, float y) { return ImVec2(ox + x * s, oy + y * s); };
+
+            switch (icon)
+            {
+                case LucideIcon::Play:
+                {
+                    // Lucide "play": polygon points="6 3 20 12 6 21 6 3"
+                    const ImVec2 pts[3] = {P(6.0f, 3.5f), P(19.5f, 12.0f), P(6.0f, 20.5f)};
+                    drawList->AddTriangleFilled(pts[0], pts[1], pts[2], color);
+                    break;
+                }
+                case LucideIcon::Stop:
+                {
+                    // Lucide "square": rounded rect 4,4 -> 20,20
+                    drawList->AddRectFilled(P(5.5f, 5.5f), P(18.5f, 18.5f), color, 2.0f * s);
+                    break;
+                }
+                case LucideIcon::Move:
+                {
+                    // Lucide "move": crosshair with 4 arrowheads
+                    drawList->AddLine(P(2.0f, 12.0f), P(22.0f, 12.0f), color, thickness);
+                    drawList->AddLine(P(12.0f, 2.0f), P(12.0f, 22.0f), color, thickness);
+                    const ImVec2 left[3] = {P(5.0f, 9.0f), P(2.0f, 12.0f), P(5.0f, 15.0f)};
+                    const ImVec2 right[3] = {P(19.0f, 9.0f), P(22.0f, 12.0f), P(19.0f, 15.0f)};
+                    const ImVec2 up[3] = {P(9.0f, 5.0f), P(12.0f, 2.0f), P(15.0f, 5.0f)};
+                    const ImVec2 down[3] = {P(9.0f, 19.0f), P(12.0f, 22.0f), P(15.0f, 19.0f)};
+                    drawList->AddPolyline(left, 3, color, ImDrawFlags_None, thickness);
+                    drawList->AddPolyline(right, 3, color, ImDrawFlags_None, thickness);
+                    drawList->AddPolyline(up, 3, color, ImDrawFlags_None, thickness);
+                    drawList->AddPolyline(down, 3, color, ImDrawFlags_None, thickness);
+                    break;
+                }
+                case LucideIcon::RotateCw:
+                {
+                    // Lucide "rotate-cw": 270deg arc + arrow tip at top-right
+                    drawList->PathArcTo(P(12.0f, 12.0f), 8.2f * s, 0.25f, 5.55f, 20);
+                    drawList->PathStroke(color, ImDrawFlags_None, thickness);
+                    const ImVec2 arrow[3] = {P(16.0f, 3.0f), P(21.0f, 3.0f), P(21.0f, 8.0f)};
+                    drawList->AddPolyline(arrow, 3, color, ImDrawFlags_None, thickness);
+                    break;
+                }
+                case LucideIcon::Maximize2:
+                {
+                    // Lucide "maximize-2": two diagonal opposing corners
+                    const ImVec2 tr[3] = {P(15.0f, 3.0f), P(21.0f, 3.0f), P(21.0f, 9.0f)};
+                    const ImVec2 bl[3] = {P(9.0f, 21.0f), P(3.0f, 21.0f), P(3.0f, 15.0f)};
+                    drawList->AddPolyline(tr, 3, color, ImDrawFlags_None, thickness);
+                    drawList->AddPolyline(bl, 3, color, ImDrawFlags_None, thickness);
+                    drawList->AddLine(P(21.0f, 3.0f), P(14.0f, 10.0f), color, thickness);
+                    drawList->AddLine(P(3.0f, 21.0f), P(10.0f, 14.0f), color, thickness);
+                    break;
+                }
+                case LucideIcon::Undo2:
+                {
+                    // Lucide "undo-2"
+                    const ImVec2 arrow[3] = {P(9.0f, 14.0f), P(4.0f, 9.0f), P(9.0f, 4.0f)};
+                    drawList->AddPolyline(arrow, 3, color, ImDrawFlags_None, thickness);
+                    drawList->AddLine(P(4.0f, 9.0f), P(14.5f, 9.0f), color, thickness);
+                    drawList->PathArcTo(P(14.5f, 14.5f), 5.5f * s, -1.5708f, 1.5708f, 12);
+                    drawList->PathStroke(color, ImDrawFlags_None, thickness);
+                    drawList->AddLine(P(14.5f, 20.0f), P(11.0f, 20.0f), color, thickness);
+                    break;
+                }
+                case LucideIcon::Redo2:
+                {
+                    // Lucide "redo-2"
+                    const ImVec2 arrow[3] = {P(15.0f, 14.0f), P(20.0f, 9.0f), P(15.0f, 4.0f)};
+                    drawList->AddPolyline(arrow, 3, color, ImDrawFlags_None, thickness);
+                    drawList->AddLine(P(20.0f, 9.0f), P(9.5f, 9.0f), color, thickness);
+                    drawList->PathArcTo(P(9.5f, 14.5f), 5.5f * s, 1.5708f, 4.7124f, 12);
+                    drawList->PathStroke(color, ImDrawFlags_None, thickness);
+                    drawList->AddLine(P(9.5f, 20.0f), P(13.0f, 20.0f), color, thickness);
+                    break;
+                }
+                case LucideIcon::Plus:
+                {
+                    // Lucide "plus"
+                    drawList->AddLine(P(5.0f, 12.0f), P(19.0f, 12.0f), color, thickness);
+                    drawList->AddLine(P(12.0f, 5.0f), P(12.0f, 19.0f), color, thickness);
+                    break;
+                }
+                case LucideIcon::GitBranch:
+                {
+                    // Lucide "git-branch" (used for Create Child)
+                    drawList->AddLine(P(6.0f, 3.0f), P(6.0f, 15.0f), color, thickness);
+                    drawList->AddCircle(P(18.0f, 6.0f), 2.8f * s, color, 12, thickness);
+                    drawList->AddCircle(P(6.0f, 18.0f), 2.8f * s, color, 12, thickness);
+                    drawList->AddBezierCubic(P(18.0f, 9.0f), P(18.0f, 14.0f), P(11.0f, 15.0f), P(8.5f, 16.5f),
+                        color, thickness, 12);
+                    break;
+                }
+                case LucideIcon::Trash2:
+                {
+                    // Lucide "trash-2"
+                    drawList->AddLine(P(3.0f, 6.0f), P(21.0f, 6.0f), color, thickness);
+                    drawList->AddLine(P(8.0f, 6.0f), P(8.0f, 4.0f), color, thickness);
+                    drawList->AddLine(P(8.0f, 4.0f), P(16.0f, 4.0f), color, thickness);
+                    drawList->AddLine(P(16.0f, 4.0f), P(16.0f, 6.0f), color, thickness);
+                    const ImVec2 body[4] = {P(19.0f, 6.0f), P(18.0f, 20.0f), P(6.0f, 20.0f), P(5.0f, 6.0f)};
+                    drawList->AddPolyline(body, 4, color, ImDrawFlags_None, thickness);
+                    drawList->AddLine(P(10.0f, 11.0f), P(10.0f, 16.0f), color, thickness);
+                    drawList->AddLine(P(14.0f, 11.0f), P(14.0f, 16.0f), color, thickness);
+                    break;
+                }
+            }
+        }
+
+        bool IconButton(const char* id, LucideIcon icon, const char* tooltip, bool active = false,
+            bool enabled = true, const ImVec4& activeColor = ImVec4(0.231f, 0.510f, 0.965f, 0.92f),
+            float buttonSize = 26.0f, float iconSize = 15.0f)
+        {
+            ImGui::BeginDisabled(!enabled);
+            if (active)
+            {
+                ImGui::PushStyleColor(ImGuiCol_Button, activeColor);
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
+                    ImVec4(std::min(activeColor.x + 0.08f, 1.0f), std::min(activeColor.y + 0.08f, 1.0f),
+                        std::min(activeColor.z + 0.08f, 1.0f), 1.0f));
+            }
+            const bool pressed = ImGui::Button(id, ImVec2(buttonSize, buttonSize));
+            const ImVec2 min = ImGui::GetItemRectMin();
+            const ImVec2 max = ImGui::GetItemRectMax();
+            const ImVec2 center((min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f);
+            const ImU32 iconColor = enabled
+                ? (active ? IM_COL32(255, 255, 255, 255) : IM_COL32(220, 224, 232, 240))
+                : IM_COL32(115, 120, 132, 160);
+            DrawLucideIcon(ImGui::GetWindowDrawList(), icon, center, iconSize, iconColor);
+            if (active)
+                ImGui::PopStyleColor(2);
+            if (tooltip && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("%s", tooltip);
+            ImGui::EndDisabled();
+            return pressed;
+        }
     }
 
     struct EditorApp::Impl
@@ -66,6 +291,7 @@ namespace Vela
         bool m_ShowOpenScene = false;
         bool m_ShowSaveAs = false;
         bool m_ShowAbout = false;
+        bool m_ShowColliders = true;
         char m_PathBuffer[512] = {};
 
         nvrhi::TextureHandle m_CaptureTexture;
@@ -82,6 +308,8 @@ namespace Vela
         void DrawHierarchy();
         void DrawInspector();
         void DrawViewport();
+        void DrawSelectionOutline();
+        void DrawColliderOutlines();
         void DrawConsole();
         void DrawModals();
 
@@ -383,6 +611,7 @@ namespace Vela
                 FocusSelection();
             if (ImGui::MenuItem("Reset Camera"))
                 m_Camera = EditorCamera();
+            ImGui::MenuItem("Show Colliders", nullptr, &m_ShowColliders);
             ImGui::Separator();
             for (EditorState::GizmoMode mode : {EditorState::GizmoMode::Translate, EditorState::GizmoMode::Rotate,
                      EditorState::GizmoMode::Scale})
@@ -418,47 +647,37 @@ namespace Vela
 
         if (m_Editor.IsPlaying())
         {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.65f, 0.20f, 0.20f, 1.0f));
-            if (ImGui::Button("Stop"))
+            if (IconButton("##stop", LucideIcon::Stop, "Stop (Space)", true, true, ImVec4(0.78f, 0.24f, 0.24f, 0.95f)))
                 m_Editor.Stop();
-            ImGui::PopStyleColor();
         }
         else
         {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.52f, 0.24f, 1.0f));
-            if (ImGui::Button("Play"))
+            if (IconButton("##play", LucideIcon::Play, "Play (Space)", true, true, ImVec4(0.16f, 0.58f, 0.31f, 0.95f)))
                 m_Editor.Play();
-            ImGui::PopStyleColor();
         }
 
-        ImGui::SameLine();
-        ImGui::TextUnformatted("|");
-        ImGui::SameLine();
+        ImGui::SameLine(0.0f, 10.0f);
+        if (IconButton("##move", LucideIcon::Move, "Translate",
+                m_Editor.GetGizmoMode() == EditorState::GizmoMode::Translate))
+            m_Editor.SetGizmoMode(EditorState::GizmoMode::Translate);
+        ImGui::SameLine(0.0f, 4.0f);
+        if (IconButton("##rotate", LucideIcon::RotateCw, "Rotate",
+                m_Editor.GetGizmoMode() == EditorState::GizmoMode::Rotate))
+            m_Editor.SetGizmoMode(EditorState::GizmoMode::Rotate);
+        ImGui::SameLine(0.0f, 4.0f);
+        if (IconButton("##scale", LucideIcon::Maximize2, "Scale",
+                m_Editor.GetGizmoMode() == EditorState::GizmoMode::Scale))
+            m_Editor.SetGizmoMode(EditorState::GizmoMode::Scale);
 
-        for (EditorState::GizmoMode mode : {EditorState::GizmoMode::Translate, EditorState::GizmoMode::Rotate,
-                 EditorState::GizmoMode::Scale})
-        {
-            const bool active = m_Editor.GetGizmoMode() == mode;
-            if (active)
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.24f, 0.42f, 0.62f, 1.0f));
-            if (ImGui::Button(EditorState::GetGizmoModeName(mode)))
-                m_Editor.SetGizmoMode(mode);
-            if (active)
-                ImGui::PopStyleColor();
-            ImGui::SameLine();
-        }
-
-        ImGui::TextUnformatted("|");
-        ImGui::SameLine();
-        if (ImGui::Button("Undo") && m_Editor.CanUndo())
+        ImGui::SameLine(0.0f, 10.0f);
+        if (IconButton("##undo", LucideIcon::Undo2, "Undo (Ctrl+Z)", false, m_Editor.CanUndo()))
             m_Editor.Undo();
-        ImGui::SameLine();
-        if (ImGui::Button("Redo") && m_Editor.CanRedo())
+        ImGui::SameLine(0.0f, 4.0f);
+        if (IconButton("##redo", LucideIcon::Redo2, "Redo (Ctrl+Y)", false, m_Editor.CanRedo()))
             m_Editor.Redo();
 
-        ImGui::SameLine();
-        ImGui::TextUnformatted("|");
-        ImGui::SameLine();
+        ImGui::SameLine(0.0f, 14.0f);
+        ImGui::AlignTextToFramePadding();
         ImGui::Text("%s%s", m_Editor.GetScene().GetName().c_str(), m_Editor.IsDirty() ? " *" : "");
 
         const RendererStats& stats = m_Graphics.GetStats();
@@ -539,13 +758,14 @@ namespace Vela
         ImGui::SetNextWindowSize(ImVec2(HierarchyWidth, viewport->Size.y - (top - viewport->Pos.y)));
         ImGui::Begin("Hierarchy", nullptr, PanelFlags);
 
-        if (ImGui::Button("Create"))
+        const bool hasSelection = m_Editor.GetSelected().IsValid();
+        if (IconButton("##create", LucideIcon::Plus, "Create Entity"))
             m_Editor.CreateEntity("Entity");
-        ImGui::SameLine();
-        if (ImGui::Button("Child") && m_Editor.GetSelected().IsValid())
+        ImGui::SameLine(0.0f, 4.0f);
+        if (IconButton("##child", LucideIcon::GitBranch, "Create Child Entity", false, hasSelection))
             m_Editor.CreateChildEntity("Entity");
-        ImGui::SameLine();
-        if (ImGui::Button("Delete") && m_Editor.GetSelected().IsValid())
+        ImGui::SameLine(0.0f, 4.0f);
+        if (IconButton("##delete", LucideIcon::Trash2, "Delete Selected (Del)", false, hasSelection))
             m_Editor.DeleteSelected();
         ImGui::Separator();
 
@@ -611,6 +831,10 @@ namespace Vela
             case PropertyValue::Kind::Text:
             {
                 const std::vector<std::string> options = Properties::GetEnumOptions(type, property);
+                const bool isMeshPicker = (type == "meshrenderer" && property == "mesh");
+                const bool isMaterialPicker = (type == "meshrenderer" && property == "material");
+                const bool isScriptPicker = (type == "script" && property == "script");
+
                 if (!options.empty())
                 {
                     const std::string current = value.AsText();
@@ -621,6 +845,38 @@ namespace Vela
                             if (ImGui::Selectable(option.c_str(), option == current))
                             {
                                 m_Editor.SetProperty(type, property, PropertyValue::FromText(option));
+                                edited = true;
+                            }
+                        }
+
+                        ImGui::EndCombo();
+                    }
+                }
+                else if (isMeshPicker || isMaterialPicker || isScriptPicker)
+                {
+                    const std::string current = value.AsText();
+                    const char* preview = current.empty() ? "(None)" : current.c_str();
+                    if (ImGui::BeginCombo("##value", preview))
+                    {
+                        if (ImGui::Selectable("(None)", current.empty()))
+                        {
+                            m_Editor.SetProperty(type, property, PropertyValue::FromText(""));
+                            edited = true;
+                        }
+
+                        std::vector<std::string> assets;
+                        if (isMeshPicker)
+                            assets = ListAssetPaths("Models", {".gltf", ".glb"});
+                        else if (isMaterialPicker)
+                            assets = ListAssetPaths("Materials", {".velamat"});
+                        else
+                            assets = ListAssetPaths("Scripts", {".lua"});
+
+                        for (const std::string& asset : assets)
+                        {
+                            if (ImGui::Selectable(asset.c_str(), asset == current))
+                            {
+                                m_Editor.SetProperty(type, property, PropertyValue::FromText(asset));
                                 edited = true;
                             }
                         }
@@ -777,8 +1033,17 @@ namespace Vela
 
         ImDrawList* drawList = ImGui::GetWindowDrawList();
 
-        // Gizmo for the selected entity.
+        if (m_ShowColliders)
+            DrawColliderOutlines();
+
         const Entity selected = m_Editor.GetSelected();
+
+        // A coloured outline around the selection so it reads at a glance, even
+        // when the gizmo is idle.
+        if (selected.IsValid() && !m_Editor.IsPlaying())
+            DrawSelectionOutline();
+
+        // Gizmo for the selected entity.
         if (selected.IsValid() && !m_Editor.IsPlaying())
         {
             ImGuizmo::SetOrthographic(false);
@@ -833,6 +1098,169 @@ namespace Vela
 
         ImGui::End();
         ImGui::PopStyleVar();
+    }
+
+    void EditorApp::Impl::DrawSelectionOutline()
+    {
+        const Entity selected = m_Editor.GetSelected();
+        if (!selected.IsValid())
+            return;
+
+        Scene& scene = m_Editor.GetScene();
+        const Matrix4 world = scene.GetWorldTransform(selected);
+
+        const Vector3 center = Vector3(world * Vector4(0.0f, 0.0f, 0.0f, 1.0f));
+        Vector3 minimum = center - Vector3(0.25f);
+        Vector3 maximum = center + Vector3(0.25f);
+
+        // Mesh bearing entities are outlined with their world bounds; everything
+        // else (lights, cameras, empty anchors) gets a small marker box.
+        if (const MeshRendererComponent* meshRenderer = selected.TryGetComponent<MeshRendererComponent>();
+            meshRenderer != nullptr && !meshRenderer->MeshPath.empty())
+        {
+            if (const Ref<Mesh> mesh = AssetManager::LoadMesh(meshRenderer->MeshPath);
+                mesh != nullptr && !mesh->Primitives.empty() && mesh->LocalBounds.IsValid())
+            {
+                const Bounds bounds = TransformBounds(mesh->LocalBounds, world);
+                minimum = bounds.Min;
+                maximum = bounds.Max;
+            }
+        }
+
+        const RenderView view = m_Camera.GetRenderView();
+        const Matrix4 viewProjection = view.GetViewProjection();
+
+        Vector3 corners[8];
+        for (int i = 0; i < 8; ++i)
+        {
+            corners[i] = Vector3(
+                (i & 1) ? maximum.x : minimum.x,
+                (i & 2) ? maximum.y : minimum.y,
+                (i & 4) ? maximum.z : minimum.z);
+        }
+
+        ImVec2 screen[8];
+        bool projected[8] = {};
+        bool anyVisible = false;
+        for (int i = 0; i < 8; ++i)
+        {
+            projected[i] = ProjectToViewport(viewProjection, corners[i], m_ViewportPosition, m_ViewportSize, screen[i]);
+            anyVisible = anyVisible || projected[i];
+        }
+
+        if (!anyVisible)
+            return;
+
+        static constexpr int EdgePairs[12][2] = {
+            {0, 1}, {1, 3}, {3, 2}, {2, 0},
+            {4, 5}, {5, 7}, {7, 6}, {6, 4},
+            {0, 4}, {1, 5}, {2, 6}, {3, 7}
+        };
+
+        ImDrawList* drawList = ImGui::GetWindowDrawList();
+        const ImU32 color = IM_COL32(255, 170, 60, 255);
+        const ImU32 glow = IM_COL32(255, 170, 60, 80);
+
+        for (const auto& edge : EdgePairs)
+        {
+            if (!projected[edge[0]] || !projected[edge[1]])
+                continue;
+            drawList->AddLine(screen[edge[0]], screen[edge[1]], glow, 5.0f);
+            drawList->AddLine(screen[edge[0]], screen[edge[1]], color, 1.8f);
+        }
+    }
+
+    void EditorApp::Impl::DrawColliderOutlines()
+    {
+        Scene& scene = m_Editor.GetScene();
+        const RenderView view = m_Camera.GetRenderView();
+        const Matrix4 viewProjection = view.GetViewProjection();
+        ImDrawList* drawList = ImGui::GetWindowDrawList();
+
+        static constexpr int EdgePairs[12][2] = {
+            {0, 1}, {1, 3}, {3, 2}, {2, 0},
+            {4, 5}, {5, 7}, {7, 6}, {6, 4},
+            {0, 4}, {1, 5}, {2, 6}, {3, 7}
+        };
+
+        scene.EachEntity([&](Entity entity)
+        {
+            const BoxColliderComponent* box = entity.TryGetComponent<BoxColliderComponent>();
+            const SphereColliderComponent* sphere = entity.TryGetComponent<SphereColliderComponent>();
+            if (!box && !sphere)
+                return;
+
+            const Matrix4 world = scene.GetWorldTransform(entity);
+            Vector3 translation(0.0f);
+            Quaternion rotation(1.0f, 0.0f, 0.0f, 0.0f);
+            Vector3 scale(1.0f);
+            Math::DecomposeTransform(world, translation, rotation, scale);
+            const Vector3 absScale = glm::max(glm::abs(scale), Vector3(0.0005f));
+
+            const bool isTrigger = box ? box->IsTrigger : sphere->IsTrigger;
+            const ImU32 color = isTrigger ? IM_COL32(250, 204, 21, 225) : IM_COL32(74, 222, 128, 225);
+
+            if (box)
+            {
+                const Vector3 half = glm::max(box->HalfExtents * absScale, Vector3(0.0005f));
+                const Vector3 center = translation + (rotation * (box->Offset * absScale));
+                const Vector3 right = rotation * Vector3(half.x, 0.0f, 0.0f);
+                const Vector3 up = rotation * Vector3(0.0f, half.y, 0.0f);
+                const Vector3 forward = rotation * Vector3(0.0f, 0.0f, half.z);
+
+                ImVec2 screen[8];
+                bool projected[8] = {};
+                for (int i = 0; i < 8; ++i)
+                {
+                    const Vector3 corner = center
+                        + ((i & 1) ? right : -right)
+                        + ((i & 2) ? up : -up)
+                        + ((i & 4) ? forward : -forward);
+                    projected[i] = ProjectToViewport(viewProjection, corner, m_ViewportPosition, m_ViewportSize,
+                        screen[i]);
+                }
+
+                for (const auto& edge : EdgePairs)
+                {
+                    if (!projected[edge[0]] || !projected[edge[1]])
+                        continue;
+                    drawList->AddLine(screen[edge[0]], screen[edge[1]], color, 1.4f);
+                }
+            }
+
+            if (sphere)
+            {
+                const float maxScale = std::max({absScale.x, absScale.y, absScale.z});
+                const float radius = std::max(sphere->Radius * maxScale, 0.0005f);
+                const Vector3 center = translation + (rotation * (sphere->Offset * absScale));
+                const Vector3 axes[3] = {
+                    rotation * Vector3(1.0f, 0.0f, 0.0f),
+                    rotation * Vector3(0.0f, 1.0f, 0.0f),
+                    rotation * Vector3(0.0f, 0.0f, 1.0f)
+                };
+
+                constexpr int Segments = 24;
+                for (int plane = 0; plane < 3; ++plane)
+                {
+                    const Vector3& a = axes[plane];
+                    const Vector3& b = axes[(plane + 1) % 3];
+                    ImVec2 prev{};
+                    bool prevValid = false;
+                    for (int s = 0; s <= Segments; ++s)
+                    {
+                        const float angle = (static_cast<float>(s) / static_cast<float>(Segments)) * 6.2831853f;
+                        const Vector3 pt = center + (a * std::cos(angle) + b * std::sin(angle)) * radius;
+                        ImVec2 cur{};
+                        const bool curValid = ProjectToViewport(viewProjection, pt, m_ViewportPosition,
+                            m_ViewportSize, cur);
+                        if (prevValid && curValid)
+                            drawList->AddLine(prev, cur, color, 1.4f);
+                        prev = cur;
+                        prevValid = curValid;
+                    }
+                }
+            }
+        });
     }
 
     std::string EditorApp::Impl::DescribeSelection() const
