@@ -104,6 +104,12 @@ jobs:
               break
             }
           }
+          foreach ($dll in @("msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll")) {
+            $src = "C:\Windows\System32\$dll"
+            if (Test-Path $src) {
+              Copy-Item $src -Destination $out -Force
+            }
+          }
           Get-ChildItem $out | Format-Table Name, Length
 
       - name: Upload Windows binaries
