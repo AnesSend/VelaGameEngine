@@ -84,3 +84,24 @@ jobs:
 
       - name: Build
         run: cmake --build build --config Release -j 4
+
+      - name: Package Windows editor
+        shell: pwsh
+        run: |
+          $editor = Get-ChildItem build\bin -Filter VelaEditor.exe -Recurse | Select-Object -First 1
+          if (-not $editor) {
+            throw "VelaEditor.exe was not produced by the Windows build."
+          }
+
+          $package = Join-Path $env:RUNNER_TEMP "VelaEditor-Windows"
+          New-Item -ItemType Directory -Force -Path $package | Out-Null
+          Copy-Item $editor.FullName (Join-Path $package "VelaEditor.exe")
+          Copy-Item build\bin\Assets (Join-Path $package "Assets") -Recurse
+
+      - name: Upload Windows editor
+        uses: actions/upload-artifact@v4
+        with:
+          name: VelaEditor-Windows
+          path: ${{ runner.temp }}/VelaEditor-Windows/
+          if-no-files-found: error
+          retention-days: 14
