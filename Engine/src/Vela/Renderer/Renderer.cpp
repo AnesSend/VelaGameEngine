@@ -1455,6 +1455,12 @@ namespace Vela
         EnsureTargets();
 
         m_Data->Environment = scene.GetEnvironment();
+        if (m_LowPowerPreview)
+        {
+            m_Data->Environment.EnableShadows = false;
+            m_Data->Environment.EnableSSAO = false;
+            m_Data->Environment.EnableBloom = false;
+        }
         UpdateFrameConstants(scene, view);
         CollectDrawItems(scene, view);
         PrepareSceneResources(scene);

@@ -1,5 +1,6 @@
 #include "EditorApp.h"
 
+#include "Vela/Asset/AssetManager.h"
 #include "Vela/Core/FileSystem.h"
 #include "Vela/Core/Log.h"
 #include "Vela/Core/Version.h"
@@ -16,22 +17,104 @@
 #include <GLFW/glfw3.h>
 
 #include <algorithm>
+#include <array>
 #include <cfloat>
 #include <cmath>
 #include <cstring>
+#include <cctype>
 #include <unordered_map>
 
 namespace Vela
 {
     namespace
     {
-        constexpr float HierarchyWidth = 280.0f;
-        constexpr float InspectorWidth = 360.0f;
-        constexpr float ConsoleHeight = 190.0f;
         constexpr float ToolbarHeight = 34.0f;
+
+        enum class EditorIcon
+        {
+            Play,
+            Stop,
+            Translate,
+            Rotate,
+            Scale,
+            Undo,
+            Redo,
+            Add,
+            Child,
+            Delete,
+            Browse,
+            Entity,
+            Mesh,
+            Script,
+            Count
+        };
 
         const ImGuiWindowFlags PanelFlags = ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
             ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoBringToFrontOnFocus;
+
+        const char* GetIconAssetPath(EditorIcon icon)
+        {
+            switch (icon)
+            {
+                case EditorIcon::Play: return "Icons/Lucide/play.png";
+                case EditorIcon::Stop: return "Icons/Lucide/square.png";
+                case EditorIcon::Translate: return "Icons/Lucide/move-3d.png";
+                case EditorIcon::Rotate: return "Icons/Lucide/rotate-3d.png";
+                case EditorIcon::Scale: return "Icons/Lucide/scale-3d.png";
+                case EditorIcon::Undo: return "Icons/Lucide/undo-2.png";
+                case EditorIcon::Redo: return "Icons/Lucide/redo-2.png";
+                case EditorIcon::Add: return "Icons/Lucide/plus.png";
+                case EditorIcon::Child: return "Icons/Lucide/folder-tree.png";
+                case EditorIcon::Delete: return "Icons/Lucide/trash.png";
+                case EditorIcon::Browse: return "Icons/Lucide/folder-open.png";
+                case EditorIcon::Entity: return "Icons/Lucide/boxes.png";
+                case EditorIcon::Mesh: return "Icons/Lucide/box.png";
+                case EditorIcon::Script: return "Icons/Lucide/file-code.png";
+                case EditorIcon::Count: break;
+            }
+
+            return nullptr;
+        }
+
+        bool IconButton(const char* id, const char* text, ImTextureID iconTexture)
+        {
+            const float height = ImGui::GetFrameHeight();
+            const ImVec2 labelSize = ImGui::CalcTextSize(text);
+            const ImVec2 size(text[0] == '\0' ? height : height + labelSize.x + 8.0f, height);
+            const std::string buttonId = std::string("##") + id;
+            const ImVec2 position = ImGui::GetCursorScreenPos();
+            const bool pressed = ImGui::Button(buttonId.c_str(), size);
+            if (iconTexture != ImTextureID_Invalid)
+            {
+                const float iconSize = std::min(height - 8.0f, 18.0f);
+                const ImVec2 iconMin(position.x + (height - iconSize) * 0.5f,
+                    position.y + (height - iconSize) * 0.5f);
+                ImGui::GetWindowDrawList()->AddImage(iconTexture, iconMin,
+                    ImVec2(iconMin.x + iconSize, iconMin.y + iconSize));
+            }
+            if (text[0] != '\0')
+                ImGui::GetWindowDrawList()->AddText(ImVec2(position.x + height + 4.0f,
+                    position.y + (height - labelSize.y) * 0.5f), ImGui::GetColorU32(ImGuiCol_Text), text);
+            return pressed;
+        }
+
+        struct PanelLayout
+        {
+            float HierarchyWidth;
+            float InspectorWidth;
+            float ConsoleHeight;
+        };
+
+        PanelLayout GetPanelLayout(const ImVec2& size)
+        {
+            const float balancedWidth = std::clamp(size.x * 0.22f, 200.0f, 340.0f);
+            const float sideWidth = std::min(balancedWidth, std::max((size.x - 280.0f) * 0.5f, 160.0f));
+            return {
+                sideWidth,
+                sideWidth,
+                std::clamp(size.y * 0.22f, 110.0f, 190.0f),
+            };
+        }
     }
 
     struct EditorApp::Impl
@@ -47,6 +130,7 @@ namespace Vela
         ImGuiRenderer m_Ui;
         EditorState m_Editor;
         EditorCamera m_Camera;
+        std::array<nvrhi::TextureHandle, static_cast<size_t>(EditorIcon::Count)> m_IconTextures;
 
         bool m_Running = false;
         bool m_ImGuiReady = false;
@@ -62,8 +146,14 @@ namespace Vela
 
         std::unordered_map<std::string, std::string> m_TextBuffers;
         std::vector<std::string> m_SceneFiles;
+        std::vector<std::string> m_AssetPickerFiles;
+        std::string m_AssetPickerType;
+        std::string m_AssetPickerProperty;
+        UUID m_AssetPickerEntity;
+        char m_AssetPickerSearch[128] = {};
 
         bool m_ShowOpenScene = false;
+        bool m_ShowAssetPicker = false;
         bool m_ShowSaveAs = false;
         bool m_ShowAbout = false;
         char m_PathBuffer[512] = {};
@@ -84,6 +174,7 @@ namespace Vela
         void DrawViewport();
         void DrawConsole();
         void DrawModals();
+        void OpenAssetPicker(std::string type, std::string property, const char* folder, const char* extension);
 
         void DrawEntityNode(Entity entity);
         void DrawComponent(Entity entity, const std::string& type);
@@ -93,6 +184,8 @@ namespace Vela
 
         bool SaveScreenshot(const std::filesystem::path& path);
         bool CreateUiTarget();
+        bool LoadEditorIcons();
+        nvrhi::ITexture* GetIconTexture(EditorIcon icon) const;
         nvrhi::IFramebuffer* GetUiFramebuffer();
         nvrhi::ITexture* GetUiTexture();
         std::string DescribeSelection() const;
@@ -146,8 +239,12 @@ namespace Vela
             return false;
         }
 
+        if (!LoadEditorIcons())
+            return false;
+
         // The UI owns the swapchain; the scene is presented inside the viewport.
         m_Graphics.SetCompositeToSwapchain(false);
+        m_Graphics.SetLowPowerPreview(m_Options.LowPowerPreview);
         ImGuizmo::SetImGuiContext(ImGui::GetCurrentContext());
 
         if (!m_Options.ScenePath.empty())
@@ -186,6 +283,69 @@ namespace Vela
         return true;
     }
 
+    bool EditorApp::Impl::LoadEditorIcons()
+    {
+        nvrhi::IDevice* device = m_Graphics.GetDevice();
+        nvrhi::CommandListHandle commandList = device ? device->createCommandList() : nullptr;
+        if (!commandList)
+        {
+            VELA_CORE_ERROR("Failed to create a command list for editor icons");
+            return false;
+        }
+
+        for (size_t index = 0; index < m_IconTextures.size(); ++index)
+        {
+            const EditorIcon icon = static_cast<EditorIcon>(index);
+            const char* path = GetIconAssetPath(icon);
+            if (!path)
+                continue;
+
+            const Ref<Texture2D> image = AssetManager::LoadTexture(path, false);
+            if (!image || image->Pixels8.empty())
+            {
+                VELA_CORE_ERROR("Failed to load editor icon '%s'", path);
+                return false;
+            }
+
+            nvrhi::TextureDesc desc;
+            desc.width = image->Width;
+            desc.height = image->Height;
+            desc.format = nvrhi::Format::RGBA8_UNORM;
+            desc.isShaderResource = true;
+            desc.initialState = nvrhi::ResourceStates::ShaderResource;
+            desc.keepInitialState = true;
+            desc.debugName = path;
+            m_IconTextures[index] = device->createTexture(desc);
+            if (!m_IconTextures[index])
+            {
+                VELA_CORE_ERROR("Failed to create GPU texture for editor icon '%s'", path);
+                return false;
+            }
+        }
+
+        commandList->open();
+        for (size_t index = 0; index < m_IconTextures.size(); ++index)
+        {
+            if (!m_IconTextures[index])
+                continue;
+
+            const char* path = GetIconAssetPath(static_cast<EditorIcon>(index));
+            const Ref<Texture2D> image = AssetManager::LoadTexture(path, false);
+            commandList->writeTexture(m_IconTextures[index], 0, 0, image->Pixels8.data(),
+                static_cast<size_t>(image->Width) * 4);
+        }
+
+        commandList->close();
+        device->executeCommandList(commandList);
+        m_Graphics.WaitIdle();
+        return true;
+    }
+
+    nvrhi::ITexture* EditorApp::Impl::GetIconTexture(EditorIcon icon) const
+    {
+        return m_IconTextures[static_cast<size_t>(icon)].Get();
+    }
+
     void EditorApp::Impl::Shutdown()
     {
         if (m_Editor.IsPlaying())
@@ -199,6 +359,9 @@ namespace Vela
             m_Ui.Shutdown();
             m_ImGuiReady = false;
         }
+
+        for (nvrhi::TextureHandle& iconTexture : m_IconTextures)
+            iconTexture = nullptr;
 
         m_Graphics.Shutdown();
 
@@ -379,6 +542,12 @@ namespace Vela
 
         if (ImGui::BeginMenu("View"))
         {
+            if (ImGui::MenuItem("Low-power preview", nullptr, m_Options.LowPowerPreview))
+            {
+                m_Options.LowPowerPreview = !m_Options.LowPowerPreview;
+                m_Graphics.SetLowPowerPreview(m_Options.LowPowerPreview);
+            }
+            ImGui::Separator();
             if (ImGui::MenuItem("Frame Selected", "F"))
                 FocusSelection();
             if (ImGui::MenuItem("Reset Camera"))
@@ -419,14 +588,16 @@ namespace Vela
         if (m_Editor.IsPlaying())
         {
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.65f, 0.20f, 0.20f, 1.0f));
-            if (ImGui::Button("Stop"))
+            if (IconButton("play-stop", "Stop",
+                    ImGuiRenderer::ToTextureID(GetIconTexture(EditorIcon::Stop))))
                 m_Editor.Stop();
             ImGui::PopStyleColor();
         }
         else
         {
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.52f, 0.24f, 1.0f));
-            if (ImGui::Button("Play"))
+            if (IconButton("play-start", "Play",
+                    ImGuiRenderer::ToTextureID(GetIconTexture(EditorIcon::Play))))
                 m_Editor.Play();
             ImGui::PopStyleColor();
         }
@@ -439,9 +610,15 @@ namespace Vela
                  EditorState::GizmoMode::Scale})
         {
             const bool active = m_Editor.GetGizmoMode() == mode;
+            EditorIcon icon = EditorIcon::Translate;
+            if (mode == EditorState::GizmoMode::Rotate)
+                icon = EditorIcon::Rotate;
+            else if (mode == EditorState::GizmoMode::Scale)
+                icon = EditorIcon::Scale;
             if (active)
                 ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.24f, 0.42f, 0.62f, 1.0f));
-            if (ImGui::Button(EditorState::GetGizmoModeName(mode)))
+            if (IconButton(EditorState::GetGizmoModeName(mode), EditorState::GetGizmoModeName(mode),
+                    ImGuiRenderer::ToTextureID(GetIconTexture(icon))))
                 m_Editor.SetGizmoMode(mode);
             if (active)
                 ImGui::PopStyleColor();
@@ -450,10 +627,12 @@ namespace Vela
 
         ImGui::TextUnformatted("|");
         ImGui::SameLine();
-        if (ImGui::Button("Undo") && m_Editor.CanUndo())
+        if (IconButton("undo", "Undo", ImGuiRenderer::ToTextureID(GetIconTexture(EditorIcon::Undo))) &&
+            m_Editor.CanUndo())
             m_Editor.Undo();
         ImGui::SameLine();
-        if (ImGui::Button("Redo") && m_Editor.CanRedo())
+        if (IconButton("redo", "Redo", ImGuiRenderer::ToTextureID(GetIconTexture(EditorIcon::Redo))) &&
+            m_Editor.CanRedo())
             m_Editor.Redo();
 
         ImGui::SameLine();
@@ -476,6 +655,12 @@ namespace Vela
     {
         Scene& scene = m_Editor.GetScene();
         const std::string& name = scene.GetEntityName(entity);
+        const EditorIcon entityIcon = entity.HasComponent<MeshRendererComponent>() ? EditorIcon::Mesh : EditorIcon::Entity;
+        if (nvrhi::ITexture* texture = GetIconTexture(entityIcon))
+        {
+            ImGui::Image(ImGuiRenderer::ToTextureID(texture), ImVec2(14.0f, 14.0f));
+            ImGui::SameLine(0.0f, 4.0f);
+        }
 
         ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth |
             ImGuiTreeNodeFlags_DefaultOpen;
@@ -533,20 +718,34 @@ namespace Vela
     void EditorApp::Impl::DrawHierarchy()
     {
         const ImGuiViewport* viewport = ImGui::GetMainViewport();
+        const PanelLayout layout = GetPanelLayout(viewport->Size);
         const float top = viewport->Pos.y + ImGui::GetFrameHeight() + ToolbarHeight;
 
         ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x, top));
-        ImGui::SetNextWindowSize(ImVec2(HierarchyWidth, viewport->Size.y - (top - viewport->Pos.y)));
+        ImGui::SetNextWindowSize(ImVec2(layout.HierarchyWidth, viewport->Size.y - (top - viewport->Pos.y)));
         ImGui::Begin("Hierarchy", nullptr, PanelFlags);
 
-        if (ImGui::Button("Create"))
+        ImGui::TextDisabled("SCENE");
+        const bool compactActions = layout.HierarchyWidth < 220.0f;
+        if (IconButton("create-entity", compactActions ? "" : "Create",
+                ImGuiRenderer::ToTextureID(GetIconTexture(EditorIcon::Add))))
             m_Editor.CreateEntity("Entity");
+        if (compactActions && ImGui::IsItemHovered())
+            ImGui::SetTooltip("Create entity");
         ImGui::SameLine();
-        if (ImGui::Button("Child") && m_Editor.GetSelected().IsValid())
+        if (IconButton("create-child", compactActions ? "" : "Child",
+                ImGuiRenderer::ToTextureID(GetIconTexture(EditorIcon::Child))) &&
+            m_Editor.GetSelected().IsValid())
             m_Editor.CreateChildEntity("Entity");
+        if (compactActions && ImGui::IsItemHovered())
+            ImGui::SetTooltip("Create child");
         ImGui::SameLine();
-        if (ImGui::Button("Delete") && m_Editor.GetSelected().IsValid())
+        if (IconButton("delete-entity", compactActions ? "" : "Delete",
+                ImGuiRenderer::ToTextureID(GetIconTexture(EditorIcon::Delete))) &&
+            m_Editor.GetSelected().IsValid())
             m_Editor.DeleteSelected();
+        if (compactActions && ImGui::IsItemHovered())
+            ImGui::SetTooltip("Delete entity");
         ImGui::Separator();
 
         Scene& scene = m_Editor.GetScene();
@@ -559,6 +758,34 @@ namespace Vela
         }
 
         ImGui::End();
+    }
+
+    void EditorApp::Impl::OpenAssetPicker(std::string type, std::string property, const char* folder,
+        const char* extension)
+    {
+        m_AssetPickerType = std::move(type);
+        m_AssetPickerProperty = std::move(property);
+        m_AssetPickerEntity = m_Editor.GetSelectedUUID();
+        m_AssetPickerFiles.clear();
+        m_AssetPickerSearch[0] = '\0';
+
+        const std::filesystem::path root = VFS::GetAssetRoot();
+        for (const std::filesystem::path& path : FileSystem::ListDirectory(root / folder, true))
+        {
+            std::error_code error;
+            if (!std::filesystem::is_regular_file(path, error) || error)
+                continue;
+
+            std::string fileExtension = path.extension().string();
+            std::transform(fileExtension.begin(), fileExtension.end(), fileExtension.begin(),
+                [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
+            if (fileExtension != extension && !(m_AssetPickerType == "meshrenderer" && fileExtension == ".glb"))
+                continue;
+
+            m_AssetPickerFiles.push_back(path.lexically_relative(root).generic_string());
+        }
+
+        m_ShowAssetPicker = true;
     }
 
     void EditorApp::Impl::DrawProperty(Entity entity, const std::string& type, const std::string& property)
@@ -601,11 +828,42 @@ namespace Vela
             case PropertyValue::Kind::Vector:
             {
                 Vector3 current = value.AsVector();
-                if (ImGui::DragFloat3("##value", &current.x, 0.01f))
+                if (type != "transform")
                 {
-                    m_Editor.SetProperty(type, property, PropertyValue::FromVector(current));
-                    edited = true;
+                    if (ImGui::DragFloat3("##value", &current.x, 0.01f))
+                    {
+                        m_Editor.SetProperty(type, property, PropertyValue::FromVector(current));
+                        edited = true;
+                    }
+                    break;
                 }
+
+                const float spacing = ImGui::GetStyle().ItemInnerSpacing.x;
+                const float axisWidth = (ImGui::GetContentRegionAvail().x - spacing * 2.0f) / 3.0f;
+                float* axes[] = {&current.x, &current.y, &current.z};
+                const ImVec4 axisColors[] = {
+                    ImVec4(0.88f, 0.31f, 0.30f, 1.0f),
+                    ImVec4(0.39f, 0.76f, 0.43f, 1.0f),
+                    ImVec4(0.34f, 0.57f, 0.92f, 1.0f),
+                };
+                const char* axisNames[] = {"X", "Y", "Z"};
+                for (int axis = 0; axis < 3; ++axis)
+                {
+                    if (axis != 0)
+                        ImGui::SameLine(0.0f, spacing);
+                    ImGui::PushID(axis);
+                    ImGui::PushStyleColor(ImGuiCol_Text, axisColors[axis]);
+                    ImGui::TextUnformatted(axisNames[axis]);
+                    ImGui::PopStyleColor();
+                    ImGui::SameLine(0.0f, 3.0f);
+                    ImGui::SetNextItemWidth(std::max(axisWidth - 10.0f, 18.0f));
+                    if (ImGui::DragFloat("##axis", axes[axis], 0.01f, 0.0f, 0.0f, "%.2f"))
+                        edited = true;
+                    ImGui::PopID();
+                }
+
+                if (edited)
+                    m_Editor.SetProperty(type, property, PropertyValue::FromVector(current));
                 break;
             }
             case PropertyValue::Kind::Text:
@@ -630,6 +888,23 @@ namespace Vela
                 }
                 else
                 {
+                    const bool isMeshPath = type == "meshrenderer" && property == "mesh";
+                    const bool isScriptPath = type == "script" && property == "script";
+                    if (isMeshPath || isScriptPath)
+                    {
+                        const std::string assetPath = value.AsText();
+                        const std::string buttonText = assetPath.empty()
+                            ? (isMeshPath ? "Choose Mesh..." : "Choose Script...")
+                            : std::filesystem::path(assetPath).filename().string();
+                        if (IconButton("asset-picker", buttonText.c_str(),
+                                ImGuiRenderer::ToTextureID(GetIconTexture(EditorIcon::Browse))))
+                            OpenAssetPicker(type, property, isMeshPath ? "Models" : "Scripts",
+                                isMeshPath ? ".gltf" : ".lua");
+                        if (!assetPath.empty() && ImGui::IsItemHovered())
+                            ImGui::SetTooltip("%s", assetPath.c_str());
+                        break;
+                    }
+
                     const std::string key = type + "." + property;
                     std::string& buffer = m_TextBuffers[key];
                     if (!ImGui::IsAnyItemActive())
@@ -654,9 +929,11 @@ namespace Vela
         }
 
         // A drag becomes one undo entry instead of one per frame.
-        if (ImGui::IsItemActivated())
+        const bool isAssetReference = (type == "meshrenderer" && property == "mesh") ||
+            (type == "script" && property == "script");
+        if (!isAssetReference && ImGui::IsItemActivated())
             m_Editor.BeginUndoGroup("edit " + type + "." + property);
-        if (ImGui::IsItemDeactivatedAfterEdit() && m_Editor.IsUndoGroupOpen())
+        if (!isAssetReference && ImGui::IsItemDeactivatedAfterEdit() && m_Editor.IsUndoGroupOpen())
             m_Editor.EndUndoGroup();
 
         (void)edited;
@@ -684,7 +961,9 @@ namespace Vela
         {
             if (ImGui::BeginTable("##properties", 2, ImGuiTableFlags_SizingStretchProp))
             {
-                ImGui::TableSetupColumn("Property", ImGuiTableColumnFlags_WidthFixed, 130.0f);
+                const float propertyColumnWidth = std::clamp(ImGui::GetContentRegionAvail().x * 0.39f,
+                    80.0f, 130.0f);
+                ImGui::TableSetupColumn("Property", ImGuiTableColumnFlags_WidthFixed, propertyColumnWidth);
                 ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
                 for (const std::string& property : Properties::GetPropertyNames(type))
                     DrawProperty(entity, type, property);
@@ -698,12 +977,14 @@ namespace Vela
     void EditorApp::Impl::DrawInspector()
     {
         const ImGuiViewport* viewport = ImGui::GetMainViewport();
+        const PanelLayout layout = GetPanelLayout(viewport->Size);
         const float top = viewport->Pos.y + ImGui::GetFrameHeight() + ToolbarHeight;
 
-        ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x + viewport->Size.x - InspectorWidth, top));
-        ImGui::SetNextWindowSize(ImVec2(InspectorWidth, viewport->Size.y - (top - viewport->Pos.y)));
+        ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x + viewport->Size.x - layout.InspectorWidth, top));
+        ImGui::SetNextWindowSize(ImVec2(layout.InspectorWidth, viewport->Size.y - (top - viewport->Pos.y)));
         ImGui::Begin("Inspector", nullptr, PanelFlags);
 
+        ImGui::TextDisabled("PROPERTIES");
         const Entity selected = m_Editor.GetSelected();
         if (!selected.IsValid())
         {
@@ -752,11 +1033,12 @@ namespace Vela
     void EditorApp::Impl::DrawViewport()
     {
         const ImGuiViewport* viewport = ImGui::GetMainViewport();
+        const PanelLayout layout = GetPanelLayout(viewport->Size);
         const float top = viewport->Pos.y + ImGui::GetFrameHeight() + ToolbarHeight;
-        const float width = std::max(viewport->Size.x - HierarchyWidth - InspectorWidth, 120.0f);
-        const float height = std::max(viewport->Size.y - (top - viewport->Pos.y) - ConsoleHeight, 120.0f);
+        const float width = std::max(viewport->Size.x - layout.HierarchyWidth - layout.InspectorWidth, 120.0f);
+        const float height = std::max(viewport->Size.y - (top - viewport->Pos.y) - layout.ConsoleHeight, 120.0f);
 
-        ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x + HierarchyWidth, top));
+        ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x + layout.HierarchyWidth, top));
         ImGui::SetNextWindowSize(ImVec2(width, height));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
         ImGui::Begin("Viewport", nullptr, PanelFlags | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
@@ -820,7 +1102,8 @@ namespace Vela
         const ImVec2 textPosition = ImVec2(m_ViewportPosition.x + 10.0f, m_ViewportPosition.y + 8.0f);
         const RendererStats& stats = m_Graphics.GetStats();
         char overlay[256];
-        std::snprintf(overlay, sizeof(overlay), "%s | %u draws | %u tris | %s", m_Editor.IsPlaying() ? "PLAY" : "EDIT",
+        std::snprintf(overlay, sizeof(overlay), "%s%s  |  %u draws  |  %u tris  |  %s",
+            m_Editor.IsPlaying() ? "PLAY" : "EDIT", m_Options.LowPowerPreview ? "  LOW POWER" : "",
             stats.DrawCalls, stats.Triangles, DescribeSelection().c_str());
         drawList->AddText(textPosition, IM_COL32(220, 230, 245, 220), overlay);
 
@@ -847,10 +1130,11 @@ namespace Vela
     void EditorApp::Impl::DrawConsole()
     {
         const ImGuiViewport* viewport = ImGui::GetMainViewport();
-        const float height = ConsoleHeight;
-        const float width = std::max(viewport->Size.x - HierarchyWidth - InspectorWidth, 120.0f);
+        const PanelLayout layout = GetPanelLayout(viewport->Size);
+        const float height = layout.ConsoleHeight;
+        const float width = std::max(viewport->Size.x - layout.HierarchyWidth - layout.InspectorWidth, 120.0f);
 
-        ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x + HierarchyWidth, viewport->Pos.y + viewport->Size.y - height));
+        ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x + layout.HierarchyWidth, viewport->Pos.y + viewport->Size.y - height));
         ImGui::SetNextWindowSize(ImVec2(width, height));
         ImGui::Begin("Console", nullptr, PanelFlags);
 
@@ -862,15 +1146,22 @@ namespace Vela
 
         ImGui::BeginChild("##consoleScroll", ImVec2(0.0f, 0.0f), false, ImGuiWindowFlags_HorizontalScrollbar);
         const std::vector<EditorState::ConsoleEntry>& entries = m_Editor.GetConsole();
-        for (const EditorState::ConsoleEntry& entry : entries)
+        const bool wasAtBottom = ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 1.0f;
+        ImGuiListClipper clipper;
+        clipper.Begin(static_cast<int>(entries.size()));
+        while (clipper.Step())
         {
-            if (entry.IsError)
-                ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.40f, 1.0f), "%s", entry.Text.c_str());
-            else
-                ImGui::TextUnformatted(entry.Text.c_str());
+            for (int index = clipper.DisplayStart; index < clipper.DisplayEnd; ++index)
+            {
+                const EditorState::ConsoleEntry& entry = entries[static_cast<size_t>(index)];
+                if (entry.IsError)
+                    ImGui::TextColored(ImVec4(0.90f, 0.43f, 0.39f, 1.0f), "%s", entry.Text.c_str());
+                else
+                    ImGui::TextUnformatted(entry.Text.c_str());
+            }
         }
 
-        if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 1.0f)
+        if (wasAtBottom)
             ImGui::SetScrollHereY(1.0f);
 
         ImGui::EndChild();
@@ -898,6 +1189,70 @@ namespace Vela
                 }
             }
 
+            if (ImGui::Button("Cancel"))
+                ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
+
+        if (m_ShowAssetPicker)
+        {
+            ImGui::OpenPopup("Select Asset");
+            m_ShowAssetPicker = false;
+        }
+
+        ImGui::SetNextWindowSize(ImVec2(480.0f, 430.0f), ImGuiCond_Appearing);
+        if (ImGui::BeginPopupModal("Select Asset", nullptr, ImGuiWindowFlags_NoResize))
+        {
+            const bool selectionMatches = m_Editor.GetSelectedUUID() == m_AssetPickerEntity &&
+                m_Editor.GetSelected().IsValid();
+            ImGui::TextDisabled("%s", m_AssetPickerType == "meshrenderer" ? "MODELS" : "SCRIPTS");
+            ImGui::SameLine();
+            ImGui::TextDisabled("%zu files", m_AssetPickerFiles.size());
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            ImGui::InputTextWithHint("##assetSearch", "Search assets...", m_AssetPickerSearch,
+                sizeof(m_AssetPickerSearch));
+
+            ImGui::BeginChild("##assetList", ImVec2(0.0f, 315.0f), true);
+            if (!selectionMatches)
+            {
+                ImGui::TextDisabled("Selection changed. Close this picker and select an entity.");
+            }
+            else
+            {
+                std::string filter = m_AssetPickerSearch;
+                std::transform(filter.begin(), filter.end(), filter.begin(),
+                    [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
+                bool found = false;
+                for (const std::string& file : m_AssetPickerFiles)
+                {
+                    std::string lowered = file;
+                    std::transform(lowered.begin(), lowered.end(), lowered.begin(),
+                        [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
+                    if (lowered.find(filter) == std::string::npos)
+                        continue;
+
+                    found = true;
+                    if (ImGui::Selectable(file.c_str()))
+                    {
+                        m_Editor.SetProperty(m_AssetPickerType, m_AssetPickerProperty,
+                            PropertyValue::FromText(file));
+                        ImGui::CloseCurrentPopup();
+                    }
+                }
+
+                if (!found)
+                    ImGui::TextDisabled(m_AssetPickerFiles.empty() ? "No compatible assets found."
+                                                                    : "No assets match this search.");
+            }
+            ImGui::EndChild();
+
+            if (ImGui::Button("Clear reference"))
+            {
+                if (selectionMatches)
+                    m_Editor.SetProperty(m_AssetPickerType, m_AssetPickerProperty, PropertyValue::FromText(""));
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
             if (ImGui::Button("Cancel"))
                 ImGui::CloseCurrentPopup();
             ImGui::EndPopup();
@@ -986,7 +1341,10 @@ namespace Vela
 
         // The scene is rendered with the size the viewport had last frame, which is
         // all the layout needs: a resize settles within one frame.
-        m_Graphics.SetViewportSize(static_cast<uint32_t>(m_ViewportSize.x), static_cast<uint32_t>(m_ViewportSize.y));
+        const float renderScale = m_Options.LowPowerPreview ? 0.70f : 1.0f;
+        const uint32_t renderWidth = std::max(static_cast<uint32_t>(m_ViewportSize.x * renderScale), 1u);
+        const uint32_t renderHeight = std::max(static_cast<uint32_t>(m_ViewportSize.y * renderScale), 1u);
+        m_Graphics.SetViewportSize(renderWidth, renderHeight);
 
         if (!m_Graphics.BeginFrame())
         {
@@ -1008,7 +1366,12 @@ namespace Vela
         if (m_Editor.IsPlaying() && scene.GetPrimaryCamera().IsValid())
             m_Graphics.RenderScene(scene);
         else
-            m_Graphics.RenderScene(scene, m_Camera.GetRenderView());
+        {
+            RenderView view = m_Camera.GetRenderView();
+            view.Width = renderWidth;
+            view.Height = renderHeight;
+            m_Graphics.RenderScene(scene, view);
+        }
 
         m_Ui.BeginFrame();
 
