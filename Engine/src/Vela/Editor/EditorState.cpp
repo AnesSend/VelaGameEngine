@@ -163,14 +163,20 @@ namespace Vela
             return false;
         }
 
-        PushUndo(std::string("add ") + Properties::GetDisplayName(type));
-
+        Scene& scene = m_Commands.GetScene();
+        const uint64_t versionBefore = scene.GetChangeVersion();
+        std::string snapshot;
+        if (!m_UndoGroupOpen)
+            snapshot = SerializeScene();
         std::string error;
-        if (!Properties::AddComponent(m_Commands.GetScene(), entity, type, error))
+        if (!Properties::AddComponent(scene, entity, type, error))
         {
             Log(error, true);
             return false;
         }
+
+        if (scene.GetChangeVersion() != versionBefore)
+            PushUndoSnapshot(std::move(snapshot), std::string("add ") + Properties::GetDisplayName(type));
 
         Log("Added " + Properties::GetDisplayName(type) + " to " + m_Commands.GetScene().GetEntityName(entity));
         return true;
@@ -182,14 +188,20 @@ namespace Vela
         if (!entity.IsValid())
             return false;
 
-        PushUndo(std::string("remove ") + Properties::GetDisplayName(type));
-
+        Scene& scene = m_Commands.GetScene();
+        const uint64_t versionBefore = scene.GetChangeVersion();
+        std::string snapshot;
+        if (!m_UndoGroupOpen)
+            snapshot = SerializeScene();
         std::string error;
-        if (!Properties::RemoveComponent(m_Commands.GetScene(), entity, type, error))
+        if (!Properties::RemoveComponent(scene, entity, type, error))
         {
             Log(error, true);
             return false;
         }
+
+        if (scene.GetChangeVersion() != versionBefore)
+            PushUndoSnapshot(std::move(snapshot), std::string("remove ") + Properties::GetDisplayName(type));
 
         return true;
     }
@@ -384,7 +396,15 @@ namespace Vela
         if (m_UndoGroupOpen)
             return;
 
-        m_Undo.push_back({SerializeScene(), std::string(label)});
+        PushUndoSnapshot(SerializeScene(), label);
+    }
+
+    void EditorState::PushUndoSnapshot(std::string snapshot, std::string_view label)
+    {
+        if (m_UndoGroupOpen)
+            return;
+
+        m_Undo.push_back({std::move(snapshot), std::string(label)});
         m_UndoLabel = std::string(label);
         m_Redo.clear();
         m_RedoLabel.clear();

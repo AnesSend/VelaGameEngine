@@ -25,10 +25,23 @@ namespace Vela
 {
     namespace
     {
-        constexpr float HierarchyWidth = 280.0f;
-        constexpr float InspectorWidth = 360.0f;
+        constexpr float ToolbarHeight = 40.0f;
         constexpr float ConsoleHeight = 190.0f;
-        constexpr float ToolbarHeight = 34.0f;
+
+        float GetHierarchyWidth(float mainWidth)
+        {
+            return std::clamp(mainWidth * 0.175f, 240.0f, 280.0f);
+        }
+
+        float GetInspectorWidth(float mainWidth)
+        {
+            return std::clamp(mainWidth * 0.225f, 320.0f, 360.0f);
+        }
+
+        float GetConsoleHeight(float mainHeight)
+        {
+            return std::clamp(mainHeight * 0.205f, 160.0f, ConsoleHeight);
+        }
 
         const ImGuiWindowFlags PanelFlags = ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
             ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoBringToFrontOnFocus;
@@ -59,6 +72,7 @@ namespace Vela
         ImVec2 m_ViewportSize{1.0f, 1.0f};
         bool m_ViewportHovered = false;
         bool m_GizmoDragging = false;
+        bool m_GizmoHovered = false;
 
         std::unordered_map<std::string, std::string> m_TextBuffers;
         std::vector<std::string> m_SceneFiles;
@@ -257,7 +271,7 @@ namespace Vela
     void EditorApp::Impl::UpdateCameraInput(float deltaTime)
     {
         ImGuiIO& io = ImGui::GetIO();
-        if (!m_ViewportHovered)
+        if (!m_ViewportHovered || m_GizmoHovered || m_GizmoDragging || ImGuizmo::IsUsing())
             return;
 
         const float orbitSpeed = 0.005f;
@@ -412,28 +426,30 @@ namespace Vela
 
         ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x, viewport->Pos.y + menuHeight));
         ImGui::SetNextWindowSize(ImVec2(viewport->Size.x, ToolbarHeight));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 4.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 0.0f));
         ImGui::Begin("##Toolbar", nullptr,
             PanelFlags | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+
+        ImGui::SetCursorPosY((ToolbarHeight - ImGui::GetFrameHeight()) * 0.5f);
 
         if (m_Editor.IsPlaying())
         {
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.65f, 0.20f, 0.20f, 1.0f));
-            if (ImGui::Button("Stop"))
+            if (ImGui::Button("Stop", ImVec2(64.0f, 24.0f)))
                 m_Editor.Stop();
             ImGui::PopStyleColor();
         }
         else
         {
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.52f, 0.24f, 1.0f));
-            if (ImGui::Button("Play"))
+            if (ImGui::Button("Play", ImVec2(64.0f, 24.0f)))
                 m_Editor.Play();
             ImGui::PopStyleColor();
         }
 
-        ImGui::SameLine();
+        ImGui::SameLine(0.0f, 10.0f);
         ImGui::TextUnformatted("|");
-        ImGui::SameLine();
+        ImGui::SameLine(0.0f, 10.0f);
 
         for (EditorState::GizmoMode mode : {EditorState::GizmoMode::Translate, EditorState::GizmoMode::Rotate,
                  EditorState::GizmoMode::Scale})
@@ -441,32 +457,51 @@ namespace Vela
             const bool active = m_Editor.GetGizmoMode() == mode;
             if (active)
                 ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.24f, 0.42f, 0.62f, 1.0f));
-            if (ImGui::Button(EditorState::GetGizmoModeName(mode)))
+            const float width = mode == EditorState::GizmoMode::Translate ? 72.0f :
+                mode == EditorState::GizmoMode::Rotate ? 64.0f : 56.0f;
+            if (ImGui::Button(EditorState::GetGizmoModeName(mode), ImVec2(width, 24.0f)))
                 m_Editor.SetGizmoMode(mode);
             if (active)
                 ImGui::PopStyleColor();
             ImGui::SameLine();
         }
 
+        const bool localSpace = m_Editor.GetGizmoSpace() == EditorState::GizmoSpace::Local;
+        if (localSpace)
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.24f, 0.42f, 0.62f, 1.0f));
+        if (ImGui::Button(localSpace ? "Local" : "World", ImVec2(64.0f, 24.0f)))
+            m_Editor.SetGizmoSpace(localSpace ? EditorState::GizmoSpace::World : EditorState::GizmoSpace::Local);
+        if (localSpace)
+            ImGui::PopStyleColor();
+
+        ImGui::SameLine(0.0f, 10.0f);
         ImGui::TextUnformatted("|");
-        ImGui::SameLine();
-        if (ImGui::Button("Undo") && m_Editor.CanUndo())
+        ImGui::SameLine(0.0f, 10.0f);
+        if (ImGui::Button("Undo", ImVec2(56.0f, 24.0f)) && m_Editor.CanUndo())
             m_Editor.Undo();
-        ImGui::SameLine();
-        if (ImGui::Button("Redo") && m_Editor.CanRedo())
+        ImGui::SameLine(0.0f, 4.0f);
+        if (ImGui::Button("Redo", ImVec2(56.0f, 24.0f)) && m_Editor.CanRedo())
             m_Editor.Redo();
 
-        ImGui::SameLine();
-        ImGui::TextUnformatted("|");
-        ImGui::SameLine();
-        ImGui::Text("%s%s", m_Editor.GetScene().GetName().c_str(), m_Editor.IsDirty() ? " *" : "");
+        if (viewport->Size.x >= 980.0f)
+        {
+            const RendererStats& stats = m_Graphics.GetStats();
+            char sceneLabel[128];
+            std::snprintf(sceneLabel, sizeof(sceneLabel), "%s%s",
+                m_Editor.GetScene().GetName().c_str(), m_Editor.IsDirty() ? " *" : "");
+            char summary[160];
+            std::snprintf(summary, sizeof(summary), "%u draws  %u tris  %u lights",
+                stats.DrawCalls, stats.Triangles, stats.PointLights);
 
-        const RendererStats& stats = m_Graphics.GetStats();
-        char summary[256];
-        std::snprintf(summary, sizeof(summary), "   %u draws   %u tris   %u lights   %s", stats.DrawCalls,
-            stats.Triangles, stats.PointLights, m_Editor.IsPlaying() ? "playing" : "editing");
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s", summary);
+            const float rightWidth = std::max(ImGui::CalcTextSize(sceneLabel).x +
+                ImGui::CalcTextSize(summary).x + 32.0f, 280.0f);
+            ImGui::SetCursorPosX(std::max(viewport->Size.x - rightWidth - 8.0f,
+                ImGui::GetCursorPosX() + 16.0f));
+            ImGui::SetCursorPosY((ToolbarHeight - ImGui::GetFrameHeight()) * 0.5f);
+            ImGui::Text("%s", sceneLabel);
+            ImGui::SameLine(0.0f, 16.0f);
+            ImGui::TextDisabled("%s", summary);
+        }
 
         ImGui::End();
         ImGui::PopStyleVar();
@@ -534,19 +569,22 @@ namespace Vela
     {
         const ImGuiViewport* viewport = ImGui::GetMainViewport();
         const float top = viewport->Pos.y + ImGui::GetFrameHeight() + ToolbarHeight;
+        const float hierarchyWidth = GetHierarchyWidth(viewport->Size.x);
 
         ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x, top));
-        ImGui::SetNextWindowSize(ImVec2(HierarchyWidth, viewport->Size.y - (top - viewport->Pos.y)));
+        ImGui::SetNextWindowSize(ImVec2(hierarchyWidth, viewport->Size.y - (top - viewport->Pos.y)));
         ImGui::Begin("Hierarchy", nullptr, PanelFlags);
 
-        if (ImGui::Button("Create"))
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(6.0f, 6.0f));
+        if (ImGui::Button("Create", ImVec2(66.0f, 24.0f)))
             m_Editor.CreateEntity("Entity");
         ImGui::SameLine();
-        if (ImGui::Button("Child") && m_Editor.GetSelected().IsValid())
+        if (ImGui::Button("Child", ImVec2(66.0f, 24.0f)) && m_Editor.GetSelected().IsValid())
             m_Editor.CreateChildEntity("Entity");
         ImGui::SameLine();
-        if (ImGui::Button("Delete") && m_Editor.GetSelected().IsValid())
+        if (ImGui::Button("Delete", ImVec2(66.0f, 24.0f)) && m_Editor.GetSelected().IsValid())
             m_Editor.DeleteSelected();
+        ImGui::PopStyleVar();
         ImGui::Separator();
 
         Scene& scene = m_Editor.GetScene();
@@ -699,9 +737,10 @@ namespace Vela
     {
         const ImGuiViewport* viewport = ImGui::GetMainViewport();
         const float top = viewport->Pos.y + ImGui::GetFrameHeight() + ToolbarHeight;
+        const float inspectorWidth = GetInspectorWidth(viewport->Size.x);
 
-        ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x + viewport->Size.x - InspectorWidth, top));
-        ImGui::SetNextWindowSize(ImVec2(InspectorWidth, viewport->Size.y - (top - viewport->Pos.y)));
+        ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x + viewport->Size.x - inspectorWidth, top));
+        ImGui::SetNextWindowSize(ImVec2(inspectorWidth, viewport->Size.y - (top - viewport->Pos.y)));
         ImGui::Begin("Inspector", nullptr, PanelFlags);
 
         const Entity selected = m_Editor.GetSelected();
@@ -753,10 +792,13 @@ namespace Vela
     {
         const ImGuiViewport* viewport = ImGui::GetMainViewport();
         const float top = viewport->Pos.y + ImGui::GetFrameHeight() + ToolbarHeight;
-        const float width = std::max(viewport->Size.x - HierarchyWidth - InspectorWidth, 120.0f);
-        const float height = std::max(viewport->Size.y - (top - viewport->Pos.y) - ConsoleHeight, 120.0f);
+        const float hierarchyWidth = GetHierarchyWidth(viewport->Size.x);
+        const float inspectorWidth = GetInspectorWidth(viewport->Size.x);
+        const float consoleHeight = GetConsoleHeight(viewport->Size.y);
+        const float width = std::max(viewport->Size.x - hierarchyWidth - inspectorWidth, 120.0f);
+        const float height = std::max(viewport->Size.y - (top - viewport->Pos.y) - consoleHeight, 120.0f);
 
-        ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x + HierarchyWidth, top));
+        ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x + hierarchyWidth, top));
         ImGui::SetNextWindowSize(ImVec2(width, height));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
         ImGui::Begin("Viewport", nullptr, PanelFlags | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
@@ -796,8 +838,11 @@ namespace Vela
             else if (m_Editor.GetGizmoMode() == EditorState::GizmoMode::Scale)
                 operation = ImGuizmo::SCALE;
 
+            const ImGuizmo::MODE mode = m_Editor.GetGizmoSpace() == EditorState::GizmoSpace::Local
+                ? ImGuizmo::LOCAL : ImGuizmo::WORLD;
             ImGuizmo::Manipulate(glm::value_ptr(viewMatrix), glm::value_ptr(projectionMatrix), operation,
-                ImGuizmo::LOCAL, glm::value_ptr(transform));
+                mode, glm::value_ptr(transform));
+            m_GizmoHovered = ImGuizmo::IsOver();
 
             if (ImGuizmo::IsUsing())
             {
@@ -810,6 +855,15 @@ namespace Vela
                 m_Editor.SetSelectedWorldTransform(transform);
             }
             else if (m_GizmoDragging)
+            {
+                m_GizmoDragging = false;
+                m_Editor.EndUndoGroup();
+            }
+        }
+        else
+        {
+            m_GizmoHovered = false;
+            if (m_GizmoDragging)
             {
                 m_GizmoDragging = false;
                 m_Editor.EndUndoGroup();
@@ -847,10 +901,12 @@ namespace Vela
     void EditorApp::Impl::DrawConsole()
     {
         const ImGuiViewport* viewport = ImGui::GetMainViewport();
-        const float height = ConsoleHeight;
-        const float width = std::max(viewport->Size.x - HierarchyWidth - InspectorWidth, 120.0f);
+        const float hierarchyWidth = GetHierarchyWidth(viewport->Size.x);
+        const float inspectorWidth = GetInspectorWidth(viewport->Size.x);
+        const float height = GetConsoleHeight(viewport->Size.y);
+        const float width = std::max(viewport->Size.x - hierarchyWidth - inspectorWidth, 120.0f);
 
-        ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x + HierarchyWidth, viewport->Pos.y + viewport->Size.y - height));
+        ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x + hierarchyWidth, viewport->Pos.y + viewport->Size.y - height));
         ImGui::SetNextWindowSize(ImVec2(width, height));
         ImGui::Begin("Console", nullptr, PanelFlags);
 

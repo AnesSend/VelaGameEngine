@@ -239,9 +239,9 @@ namespace Vela
         bool RemoveComponent(Scene& scene, Entity entity, std::string_view type, std::string& outError)
         {
             const std::string normalized = NormalizeKey(type);
-            if (normalized == "transform")
+            if (normalized == "transform" || normalized == "relationship")
             {
-                outError = "the Transform component cannot be removed";
+                outError = "the " + GetDisplayName(normalized) + " component cannot be removed";
                 return false;
             }
 

@@ -31,6 +31,12 @@ namespace Vela
             Scale
         };
 
+        enum class GizmoSpace
+        {
+            Local = 0,
+            World
+        };
+
         EditorState();
         ~EditorState();
 
@@ -94,6 +100,8 @@ namespace Vela
         GizmoMode GetGizmoMode() const { return m_GizmoMode; }
         void SetGizmoMode(GizmoMode mode) { m_GizmoMode = mode; }
         static const char* GetGizmoModeName(GizmoMode mode);
+        GizmoSpace GetGizmoSpace() const { return m_GizmoSpace; }
+        void SetGizmoSpace(GizmoSpace space) { m_GizmoSpace = space; }
 
         static constexpr size_t MaxConsoleEntries = 500;
         static constexpr size_t MaxHistoryEntries = 32;
@@ -107,6 +115,7 @@ namespace Vela
 
         std::string SerializeScene() const;
         void PushUndo(std::string_view label);
+        void PushUndoSnapshot(std::string snapshot, std::string_view label);
         void PushRedo(std::string_view label);
         bool RestoreSnapshot(const std::string& snapshot);
         void TrimHistory(std::deque<HistoryEntry>& history);
@@ -116,6 +125,7 @@ namespace Vela
         UUID m_Selected{0};
         bool m_Playing = false;
         GizmoMode m_GizmoMode = GizmoMode::Translate;
+        GizmoSpace m_GizmoSpace = GizmoSpace::Local;
 
         std::deque<HistoryEntry> m_Undo;
         std::deque<HistoryEntry> m_Redo;
