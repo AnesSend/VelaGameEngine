@@ -22,6 +22,7 @@ namespace
         std::printf("  --width <pixels>      Window width (default 1600)\n");
         std::printf("  --height <pixels>     Window height (default 900)\n");
         std::printf("  --no-vsync            Disable vertical sync\n");
+        std::printf("  --full-quality         Disable the low-power editor preview\n");
         std::printf("  --validation          Enable Vulkan validation layers\n");
         std::printf("  --headless            Render the editor UI offscreen (no window, needs no display)\n");
         std::printf("  --select <name>       Select and frame the named entity on startup\n");
@@ -73,6 +74,8 @@ int main(int argc, char** argv)
             ParseUint(argv[++index], options.Height);
         else if (std::strcmp(argument, "--no-vsync") == 0)
             options.VSync = false;
+        else if (std::strcmp(argument, "--full-quality") == 0)
+            options.LowPowerPreview = false;
         else if (std::strcmp(argument, "--validation") == 0)
             options.EnableValidation = true;
         else if (std::strcmp(argument, "--headless") == 0)

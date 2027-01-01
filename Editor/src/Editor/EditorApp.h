@@ -24,6 +24,7 @@ namespace Vela
         bool PlayOnStart = false;
         bool VSync = true;
         bool EnableValidation = false;
+        bool LowPowerPreview = true;
     };
 
     // The Vela editor: a GLFW window, the engine renderer and an ImGui front end

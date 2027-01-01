@@ -75,6 +75,7 @@ namespace Vela
         // Resizes the internal scene targets. The editor calls this with the
         // viewport size, the runtime with the window size.
         void SetViewportSize(uint32_t width, uint32_t height);
+        void SetLowPowerPreview(bool enabled) { m_LowPowerPreview = enabled; }
 
         void RenderScene(Scene& scene, const RenderView& view);
         void RenderScene(Scene& scene);
@@ -161,6 +162,7 @@ namespace Vela
         bool m_Initialized = false;
         bool m_CompositePending = false;
         bool m_CompositeToSwapchain = true;
+        bool m_LowPowerPreview = false;
         float m_ElapsedSeconds = 0.0f;
     };
 }
