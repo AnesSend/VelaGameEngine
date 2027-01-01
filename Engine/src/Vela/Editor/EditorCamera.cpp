@@ -10,8 +10,6 @@ namespace Vela
     {
         m_Camera.SetPerspective(FieldOfView, 0.05f, 5000.0f);
         m_Camera.SetViewportSize(m_Width, m_Height);
-        m_Camera.SetPosition(ComputePosition());
-        m_Camera.SetRotation(glm::quatLookAtRH(ComputeForward(), Vector3(0.0f, 1.0f, 0.0f)));
     }
 
     void EditorCamera::SetViewportSize(uint32_t width, uint32_t height)
@@ -21,72 +19,73 @@ namespace Vela
         m_Camera.SetViewportSize(m_Width, m_Height);
     }
 
-    void EditorCamera::Orbit(float deltaYaw, float deltaPitch)
+    void EditorCamera::Rotate(float deltaYaw, float deltaPitch)
     {
-        m_Yaw += deltaYaw;
+        m_Yaw = std::remainder(m_Yaw + deltaYaw, glm::two_pi<float>());
         m_Pitch = std::clamp(m_Pitch + deltaPitch, -MaxPitch, MaxPitch);
     }
 
-    void EditorCamera::Pan(float deltaRight, float deltaUp)
+    void EditorCamera::Move(const Vector3& input, float deltaTime, float speedMultiplier)
     {
-        m_Target += ComputeRight() * deltaRight + Vector3(0.0f, 1.0f, 0.0f) * deltaUp;
+        if (deltaTime <= 0.0f || speedMultiplier <= 0.0f || glm::length2(input) <= 1e-8f)
+            return;
+
+        const Vector3 right = GetRight();
+        const Vector3 forward = GetForward();
+        Vector3 direction = right * input.x + Vector3(0.0f, input.y, 0.0f) + forward * input.z;
+        const float directionLength = glm::length(direction);
+        if (directionLength <= 1e-6f)
+            return;
+
+        direction /= directionLength;
+        m_Position += direction * (m_MoveSpeed * speedMultiplier * deltaTime);
     }
 
-    void EditorCamera::Dolly(float amount)
+    void EditorCamera::Focus(const Vector3& point, float distance)
     {
-        SetDistance(m_Distance * std::exp(-amount));
-    }
-
-    void EditorCamera::Move(const Vector3& localDelta)
-    {
-        m_Target += ComputeRight() * localDelta.x + Vector3(0.0f, 1.0f, 0.0f) * localDelta.y +
-            ComputeForward() * localDelta.z;
-    }
-
-    void EditorCamera::Focus(const Vector3& point, float radius)
-    {
-        m_Target = point;
-        SetDistance(std::max(radius, 0.1f) * 3.0f);
-    }
-
-    void EditorCamera::SetDistance(float distance)
-    {
-        m_Distance = std::clamp(distance, MinDistance, MaxDistance);
+        m_Position = point - GetForward() * std::max(distance, 0.1f);
     }
 
     void EditorCamera::SetYawPitch(float yaw, float pitch)
     {
-        m_Yaw = yaw;
+        m_Yaw = std::remainder(yaw, glm::two_pi<float>());
         m_Pitch = std::clamp(pitch, -MaxPitch, MaxPitch);
     }
 
-    Vector3 EditorCamera::GetPosition() const
+    void EditorCamera::SetMoveSpeed(float speed)
     {
-        return ComputePosition();
+        m_MoveSpeed = std::max(speed, 0.0f);
     }
 
-    Vector3 EditorCamera::ComputePosition() const
+    void EditorCamera::SetFastMoveMultiplier(float multiplier)
+    {
+        m_FastMoveMultiplier = std::max(multiplier, 1.0f);
+    }
+
+    void EditorCamera::SetMouseSensitivity(float sensitivity)
+    {
+        m_MouseSensitivity = std::max(sensitivity, 0.0f);
+    }
+
+    Vector3 EditorCamera::GetForward() const
     {
         const float cosPitch = std::cos(m_Pitch);
-        const Vector3 offset(cosPitch * std::sin(m_Yaw), std::sin(m_Pitch), cosPitch * std::cos(m_Yaw));
-        return m_Target + offset * m_Distance;
+        return glm::normalize(Vector3(std::sin(m_Yaw) * cosPitch, std::sin(m_Pitch),
+            -std::cos(m_Yaw) * cosPitch));
     }
 
-    Vector3 EditorCamera::ComputeForward() const
+    Vector3 EditorCamera::GetRight() const
     {
-        return glm::normalize(m_Target - ComputePosition());
-    }
-
-    Vector3 EditorCamera::ComputeRight() const
-    {
-        return glm::normalize(glm::cross(ComputeForward(), Vector3(0.0f, 1.0f, 0.0f)));
+        return glm::normalize(Vector3(std::cos(m_Yaw), 0.0f, std::sin(m_Yaw)));
     }
 
     RenderView EditorCamera::GetRenderView() const
     {
-        const Vector3 position = ComputePosition();
-        m_Camera.SetPosition(position);
-        m_Camera.SetRotation(glm::quatLookAtRH(ComputeForward(), Vector3(0.0f, 1.0f, 0.0f)));
+        const Vector3 forward = GetForward();
+        const Vector3 right = GetRight();
+        const Vector3 up = glm::normalize(glm::cross(right, forward));
+        m_Camera.SetPosition(m_Position);
+        m_Camera.SetRotation(glm::quatLookAtRH(forward, up));
         m_Camera.SetViewportSize(m_Width, m_Height);
 
         RenderView view = RenderView::FromCamera(m_Camera);

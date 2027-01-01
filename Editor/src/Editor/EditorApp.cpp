@@ -143,6 +143,14 @@ namespace Vela
         ImVec2 m_ViewportSize{1.0f, 1.0f};
         bool m_ViewportHovered = false;
         bool m_GizmoDragging = false;
+        bool m_CameraLookActive = false;
+        bool m_RightMouseWasDown = false;
+        bool m_RestoreCursorOnRelease = false;
+        bool m_IgnoreNextMouseDelta = false;
+        double m_LastMouseX = 0.0;
+        double m_LastMouseY = 0.0;
+        double m_CursorRestoreX = 0.0;
+        double m_CursorRestoreY = 0.0;
 
         std::unordered_map<std::string, std::string> m_TextBuffers;
         std::vector<std::string> m_SceneFiles;
@@ -180,6 +188,7 @@ namespace Vela
         void DrawComponent(Entity entity, const std::string& type);
         void DrawProperty(Entity entity, const std::string& type, const std::string& property);
         void UpdateCameraInput(float deltaTime);
+        void SetCameraLookActive(bool active);
         void FocusSelection();
 
         bool SaveScreenshot(const std::filesystem::path& path);
@@ -348,6 +357,7 @@ namespace Vela
 
     void EditorApp::Impl::Shutdown()
     {
+        SetCameraLookActive(false);
         if (m_Editor.IsPlaying())
             m_Editor.Stop();
 
@@ -419,38 +429,90 @@ namespace Vela
 
     void EditorApp::Impl::UpdateCameraInput(float deltaTime)
     {
-        ImGuiIO& io = ImGui::GetIO();
-        if (!m_ViewportHovered)
+        if (!m_Window)
             return;
 
-        const float orbitSpeed = 0.005f;
-        const float panSpeed = 0.0018f * std::max(m_Camera.GetDistance(), 1.0f);
+        const bool rightMouseDown = glfwGetMouseButton(m_Window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
+        const bool viewportFocused = glfwGetWindowAttrib(m_Window, GLFW_FOCUSED) == GLFW_TRUE;
+        double cursorX = 0.0;
+        double cursorY = 0.0;
+        glfwGetCursorPos(m_Window, &cursorX, &cursorY);
+        const ImGuiViewport* viewport = ImGui::GetMainViewport();
+        const float viewportLeft = m_ViewportPosition.x - viewport->Pos.x;
+        const float viewportTop = m_ViewportPosition.y - viewport->Pos.y;
+        const bool cursorInViewport = cursorX >= viewportLeft && cursorY >= viewportTop &&
+            cursorX < viewportLeft + m_ViewportSize.x && cursorY < viewportTop + m_ViewportSize.y;
+        const bool popupOpen = ImGui::IsPopupOpen(nullptr,
+            ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+        const bool gizmoCapturesMouse = ImGuizmo::IsOver() || ImGuizmo::IsUsing();
+        const bool rightMousePressed = rightMouseDown && !m_RightMouseWasDown;
 
-        if (ImGui::IsMouseDragging(ImGuiMouseButton_Right) && !io.KeyShift)
-            m_Camera.Orbit(-io.MouseDelta.x * orbitSpeed, -io.MouseDelta.y * orbitSpeed);
+        if (rightMousePressed && cursorInViewport && viewportFocused && !popupOpen && !gizmoCapturesMouse)
+            SetCameraLookActive(true);
 
-        if (ImGui::IsMouseDragging(ImGuiMouseButton_Middle) ||
-            (ImGui::IsMouseDragging(ImGuiMouseButton_Right) && io.KeyShift))
+        if (m_CameraLookActive && (!rightMouseDown || !viewportFocused || popupOpen))
+            SetCameraLookActive(false);
+
+        if (m_CameraLookActive)
         {
-            m_Camera.Pan(-io.MouseDelta.x * panSpeed, io.MouseDelta.y * panSpeed);
+            double mouseX = 0.0;
+            double mouseY = 0.0;
+            glfwGetCursorPos(m_Window, &mouseX, &mouseY);
+            if (m_IgnoreNextMouseDelta)
+                m_IgnoreNextMouseDelta = false;
+            else
+                m_Camera.Rotate(static_cast<float>(mouseX - m_LastMouseX) * m_Camera.GetMouseSensitivity(),
+                    static_cast<float>(m_LastMouseY - mouseY) * m_Camera.GetMouseSensitivity());
+            m_LastMouseX = mouseX;
+            m_LastMouseY = mouseY;
         }
 
-        if (io.MouseWheel != 0.0f)
-            m_Camera.Dolly(io.MouseWheel * 0.15f);
+        const bool cameraKeyboardActive = (cursorInViewport || m_CameraLookActive) && viewportFocused &&
+            !ImGui::GetIO().WantTextInput && !popupOpen && !m_GizmoDragging && !ImGuizmo::IsUsing();
+        if (cameraKeyboardActive)
+        {
+            Vector3 movement(0.0f);
+            movement.z += glfwGetKey(m_Window, GLFW_KEY_W) == GLFW_PRESS ? 1.0f : 0.0f;
+            movement.z -= glfwGetKey(m_Window, GLFW_KEY_S) == GLFW_PRESS ? 1.0f : 0.0f;
+            movement.x += glfwGetKey(m_Window, GLFW_KEY_D) == GLFW_PRESS ? 1.0f : 0.0f;
+            movement.x -= glfwGetKey(m_Window, GLFW_KEY_A) == GLFW_PRESS ? 1.0f : 0.0f;
+            movement.y += glfwGetKey(m_Window, GLFW_KEY_E) == GLFW_PRESS ? 1.0f : 0.0f;
+            movement.y -= glfwGetKey(m_Window, GLFW_KEY_Q) == GLFW_PRESS ? 1.0f : 0.0f;
+            const bool shiftDown = glfwGetKey(m_Window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS ||
+                glfwGetKey(m_Window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS;
+            m_Camera.Move(movement, deltaTime, shiftDown ? m_Camera.GetFastMoveMultiplier() : 1.0f);
 
-        Vector3 movement(0.0f);
-        const float speed = std::max(m_Camera.GetDistance(), 1.0f) * 0.9f * deltaTime;
-        if (ImGui::IsKeyDown(ImGuiKey_W)) movement.z += speed;
-        if (ImGui::IsKeyDown(ImGuiKey_S)) movement.z -= speed;
-        if (ImGui::IsKeyDown(ImGuiKey_A)) movement.x -= speed;
-        if (ImGui::IsKeyDown(ImGuiKey_D)) movement.x += speed;
-        if (ImGui::IsKeyDown(ImGuiKey_E)) movement.y += speed;
-        if (ImGui::IsKeyDown(ImGuiKey_Q)) movement.y -= speed;
-        if (glm::length(movement) > 0.0f)
-            m_Camera.Move(movement);
+            if (!m_CameraLookActive && glfwGetKey(m_Window, GLFW_KEY_F) == GLFW_PRESS)
+                FocusSelection();
+        }
 
-        if (ImGui::IsKeyPressed(ImGuiKey_F))
-            FocusSelection();
+        m_RightMouseWasDown = rightMouseDown;
+    }
+
+    void EditorApp::Impl::SetCameraLookActive(bool active)
+    {
+        if (m_CameraLookActive == active || !m_Window)
+            return;
+
+        m_CameraLookActive = active;
+        if (active)
+        {
+            glfwGetCursorPos(m_Window, &m_CursorRestoreX, &m_CursorRestoreY);
+            glfwSetInputMode(m_Window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+            if (glfwRawMouseMotionSupported())
+                glfwSetInputMode(m_Window, GLFW_RAW_MOUSE_MOTION, GLFW_TRUE);
+            glfwGetCursorPos(m_Window, &m_LastMouseX, &m_LastMouseY);
+            m_IgnoreNextMouseDelta = true;
+            m_RestoreCursorOnRelease = true;
+            return;
+        }
+
+        if (glfwRawMouseMotionSupported())
+            glfwSetInputMode(m_Window, GLFW_RAW_MOUSE_MOTION, GLFW_FALSE);
+        glfwSetInputMode(m_Window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+        if (m_RestoreCursorOnRelease)
+            glfwSetCursorPos(m_Window, m_CursorRestoreX, m_CursorRestoreY);
+        m_RestoreCursorOnRelease = false;
     }
 
     void EditorApp::Impl::FocusSelection()
@@ -458,11 +520,11 @@ namespace Vela
         const Entity selected = m_Editor.GetSelected();
         if (!selected.IsValid())
         {
-            m_Camera.SetTarget(Vector3(0.0f, 1.0f, 0.0f));
+            m_Camera.Focus(Vector3(0.0f, 1.0f, 0.0f), 5.0f);
             return;
         }
 
-        m_Camera.Focus(m_Editor.GetScene().GetWorldTranslation(selected), 1.5f);
+        m_Camera.Focus(m_Editor.GetScene().GetWorldTranslation(selected), 3.0f);
     }
 
     void EditorApp::Impl::DrawMenuBar()
@@ -1475,6 +1537,8 @@ namespace Vela
             if (!m_Impl->m_Options.Headless)
             {
                 glfwPollEvents();
+                if (glfwGetWindowAttrib(m_Impl->m_Window, GLFW_FOCUSED) != GLFW_TRUE)
+                    m_Impl->SetCameraLookActive(false);
                 if (glfwWindowShouldClose(m_Impl->m_Window))
                     m_Impl->m_Running = false;
 
