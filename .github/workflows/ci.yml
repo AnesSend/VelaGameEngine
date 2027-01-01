@@ -84,3 +84,18 @@ jobs:
 
       - name: Build
         run: cmake --build build --config Release -j 4
+
+      - name: Package Windows editor
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path package/Assets | Out-Null
+          Copy-Item build/bin/Release/VelaEditor.exe package/
+          Copy-Item -Recurse -Force build/bin/Assets/* package/Assets/
+          Compress-Archive -Force -Path package/* -DestinationPath vela-windows-editor.zip
+
+      - name: Upload Windows editor
+        uses: actions/upload-artifact@v4
+        with:
+          name: vela-windows-editor
+          path: vela-windows-editor.zip
+          if-no-files-found: error

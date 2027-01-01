@@ -188,6 +188,28 @@ VELA_TEST(Editor, ComponentEditsRoundTripThroughProperties)
     VELA_EXPECT_FALSE(editor.HasComponent("MeshRenderer"));
 }
 
+VELA_TEST(Editor, ComponentUndoTracksOnlySuccessfulChanges)
+{
+    EditorState editor;
+    editor.CreateEntity("Cube");
+
+    VELA_REQUIRE(editor.AddComponent("MeshRenderer"));
+    VELA_REQUIRE(editor.AddComponent("MeshRenderer"));
+    VELA_EXPECT_FALSE(editor.AddComponent("MissingComponent"));
+
+    VELA_REQUIRE(editor.Undo());
+    VELA_EXPECT_FALSE(editor.HasComponent("MeshRenderer"));
+    VELA_REQUIRE(editor.Redo());
+    VELA_EXPECT_TRUE(editor.HasComponent("MeshRenderer"));
+
+    VELA_EXPECT_FALSE(editor.RemoveComponent("Relationship"));
+    VELA_EXPECT_TRUE(editor.HasComponent("Relationship"));
+
+    VELA_REQUIRE(editor.RemoveComponent("MeshRenderer"));
+    VELA_REQUIRE(editor.Undo());
+    VELA_EXPECT_TRUE(editor.HasComponent("MeshRenderer"));
+}
+
 // The editor and the CLI are two front ends for the same operations. This test
 // fails if either one drifts away from ComponentProperties.
 VELA_TEST(Editor, EditorAndCliProduceTheSameScene)
